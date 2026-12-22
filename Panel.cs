@@ -1,0 +1,941 @@
+using Il2CppInterop.Runtime;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+using Object = UnityEngine.Object;
+
+namespace DoW4.Armoury;
+
+/// <summary>
+/// The Armoury panel in the Painter (bottom left, in the look of DoW4 Painter's Studio panel): the pieces in the parts
+/// folder to put on the unit on show, and for the picked one where it sits, Move / Turn / Size, its colours, Remove.
+/// Choices are kept per scheme and unit (Picks). The panel hides with the Studio panel (the Painter's scheme list and
+/// pop-ups) when DoW4 Painter is installed.
+/// </summary>
+internal static class Panel
+{
+  static readonly Color PanelColor = new(0.045f, 0.047f, 0.055f, 0.97f);
+  static readonly Color FrameColor = new(0.55f, 0.45f, 0.25f, 0.8f);
+  static readonly Color ButtonColor = new(0.12f, 0.12f, 0.13f, 1f);
+  static readonly Color LineColor = new(0.55f, 0.45f, 0.25f, 0.35f);
+  static readonly Color TextColor = new(0.92f, 0.9f, 0.85f, 1f);
+  static readonly Color Muted = new(0.6f, 0.58f, 0.54f, 1f);
+  static readonly Color Gold = new(0.87f, 0.71f, 0.36f, 1f);
+  static readonly Color Clear = new(0, 0, 0, 0);
+  static readonly Color PickedColor = new(0.22f, 0.19f, 0.12f, 1f);
+
+  /// <summary>Dec 22 (Andreas): the first public version's groups, from release.json, and the dev-only ones, from
+  /// release.local.json (both embedded; package.ps1 reads the same files; release builds leave release.local.json out).</summary>
+  static readonly (string[] First, string[] Dev) Release = ReadRelease();
+
+  /// <summary>The panel's piece groups in their order: the first version's, then the dev-only ones (a part.json "group"
+  /// not named in release.json comes after them, then Other).</summary>
+  static readonly string[] GroupOrder = Release.First.Concat(Release.Dev).ToArray();
+
+  const float Step = 0.01f;
+  const float Angle = 5f;
+
+  static readonly Dictionary<string, string> MountLabels = new()
+  {
+    ["back"] = "Back",
+    ["back-top"] = "Backpack top",
+    ["chest"] = "Chest",
+    ["helmet"] = "Whole helmet",
+    ["helmet-top"] = "Helmet top",
+    ["helmet-side"] = "Helmet side",
+    ["head-top"] = "Head top",
+    ["head-side"] = "Head side",
+    ["belt"] = "Belt",
+    ["thigh-l"] = "Left thigh",
+    ["thigh-r"] = "Right thigh",
+    ["knee-l"] = "Left knee",
+    ["knee-r"] = "Right knee",
+    ["pauldron-l"] = "Left shoulder",
+    ["pauldron-r"] = "Right shoulder",
+    ["weapon-top"] = "Weapon top",
+  };
+
+  /// <summary>"": its own colour (cloth: auto, a layer of the scheme); "own": cloth in its own colour; a painted type.</summary>
+  internal static readonly string[] ColourChoices = { "", Paints.Own, "painted_metal_1", "painted_metal_2", "painted_metal_3", "painted_metal_4" };
+
+  static GameObject? _root;
+  static RectTransform? _panel;
+  static RectTransform? _body;
+  /// <summary>The row holding the scrolled viewport and its scrollbar (its height: FitScroll).</summary>
+  static RectTransform? _scrollRow;
+  static ScrollRect? _scroll;
+  /// <summary>Canvas units kept free above the panel's top (the canvas is 1080 high).</summary>
+  const float TopMargin = 12;
+  static TMP_FontAsset? _font;
+  static bool _open = true;
+  static string _selected = "";
+  static bool _dirty = true;
+  static GameObject? _studio;
+  static TextMeshProUGUI? _foldLabel;
+  static TextMeshProUGUI? _title;
+  /// <summary>The piece group open in the panel ("" none).</summary>
+  static string _openGroup = "";
+  static float _next;
+  static float _nextStudioLook;
+
+  /// <summary>The piece Freehand paints alone while this is its pack id (PieceParts.Selected, ApiVersion 2); "" off.
+  /// Session only: it ends with another unit or scheme.</summary>
+  internal static string PaintOnly = "";
+
+  /// <summary>The picked piece on the unit on show (the place mode puts it where the player clicks).</summary>
+  internal static Mounted? Picked => _selected != "" && Picks.Find(_selected) is { Alive: true } m ? m : null;
+
+  /// <summary>The panel is on screen and open.</summary>
+  internal static bool Shown => _root != null && !_root.WasCollected && _root.activeSelf && _open;
+
+  internal static TMP_FontAsset? Font => _font;
+
+  /// <summary>A screen point (Unity pixels, from the bottom left) is over the panel.</summary>
+  internal static bool Contains(Vector2 screen) =>
+    _panel != null && !_panel.WasCollected && _root != null && _root.activeSelf && RectTransformUtility.RectangleContainsScreenPoint(_panel, screen, null);
+
+  /// <summary>The rows again at the next frame (after a click on the unit).</summary>
+  internal static void Refresh() => _dirty = true;
+
+  /// <summary>Every frame (Driver); works twice a second, or at once after a change.</summary>
+  internal static void Tick()
+  {
+    PanelDrag.Tick();
+    if (_dirty && _root != null && !_root.WasCollected && _root.activeSelf && Plugin.Cfg.Enabled.Value && SceneHooks.PainterOpen)
+    {
+      Fill();
+    }
+    FitScroll();
+    if (Time.unscaledTime < _next)
+    {
+      return;
+    }
+    _next = Time.unscaledTime + 0.5f;
+    if (!Plugin.Cfg.Enabled.Value || !SceneHooks.PainterOpen)
+    {
+      Hide();
+      return;
+    }
+    if (Picks.Follow())
+    {
+      PaintOnly = "";
+      _selected = FirstPicked();
+      _dirty = true;
+    }
+    if (Picks.RetryPending())
+    {
+      _selected = _selected != "" ? _selected : FirstPicked();
+      _dirty = true;
+    }
+    Picks.SaveNumbers();
+    if (StudioHidden())
+    {
+      Hide();
+      return;
+    }
+    if (_root == null || _root.WasCollected)
+    {
+      Build();
+    }
+    _root!.SetActive(true);
+    if (_dirty)
+    {
+      Fill();
+    }
+  }
+
+  static void Hide()
+  {
+    if (_root != null && !_root.WasCollected && _root.activeSelf)
+    {
+      _root.SetActive(false);
+    }
+  }
+
+  /// <summary>DoW4 Painter's Studio panel is hidden (the scheme list or a pop-up is open): ours too.</summary>
+  static bool StudioHidden()
+  {
+    if (_studio == null || _studio.WasCollected)
+    {
+      _studio = null;
+      if (Time.unscaledTime >= _nextStudioLook)
+      {
+        _nextStudioLook = Time.unscaledTime + 5f;
+        _studio = GameObject.Find("DoW4Painter_Studio");
+      }
+      return false;
+    }
+    return !_studio.activeSelf;
+  }
+
+  // --- Building ---
+
+  static void Build()
+  {
+    _font ??= GameFont();
+    _root = new GameObject("DoW4Armoury_Panel");
+    Object.DontDestroyOnLoad(_root);
+    var canvas = Add<Canvas>(_root);
+    canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+    canvas.sortingOrder = 4980;
+    var scaler = Add<CanvasScaler>(_root);
+    scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+    scaler.referenceResolution = new Vector2(1920, 1080);
+    scaler.matchWidthOrHeight = 1f;
+    Add<GraphicRaycaster>(_root);
+
+    _panel = Node("Panel", _root.transform);
+    _panel.anchorMin = Vector2.zero;
+    _panel.anchorMax = Vector2.zero;
+    _panel.pivot = Vector2.zero;
+    _panel.anchoredPosition = new Vector2(Plugin.Cfg.PanelLeft.Value, Plugin.Cfg.PanelBottom.Value);
+    _panel.sizeDelta = new Vector2(420, 40);
+    Add<Image>(_panel.gameObject).color = PanelColor;
+    Frame(_panel.gameObject, FrameColor);
+    var v = Add<VerticalLayoutGroup>(_panel.gameObject);
+    v.padding = new RectOffset(10, 10, 8, 8);
+    v.spacing = 6;
+    v.childControlWidth = true;
+    v.childControlHeight = true;
+    v.childForceExpandWidth = true;
+    v.childForceExpandHeight = false;
+    Add<ContentSizeFitter>(_panel.gameObject).verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+
+    var head = Row(_panel, 26);
+    _title = Label(head, "Armoury", 18, Gold);
+    _title.fontStyle = FontStyles.UpperCase | FontStyles.Bold;
+    Flex(_title.gameObject);
+    // Dec 16 (Andreas: "there is no way to minimize the armoury"): a named button, kept on screen (the groups keep the
+    // panel short enough that its top stays in view).
+    (_, _foldLabel) = Btn(head, _open ? "Minimise" : "Open", () =>
+    {
+      _open = !_open;
+      if (!_open)
+      {
+        Attach.SetPlacing(false);
+      }
+      Fill();
+    }, 96, true, "Fold");
+    PanelDrag.Grip(head, _panel);
+
+    // Dec 20 (Andreas: "armoury needs a scrollbar, when certain things are on the menu gets to long and you can't move
+    // up/down. same issue we had with the studio"): the rows scroll inside a masked viewport with a scrollbar, as tall
+    // as they are but no higher than the screen's top (FitScroll), the way DoW4 Painter's Studio panel does it.
+    _scrollRow = Row(_panel, 100);
+    _scrollRow.GetComponent(Il2CppType.Of<HorizontalLayoutGroup>()).Cast<HorizontalLayoutGroup>().spacing = 4;
+    var viewport = Node("Viewport", _scrollRow);
+    Flex(viewport.gameObject);
+    Add<Image>(viewport.gameObject).color = Clear;
+    Add<RectMask2D>(viewport.gameObject);
+    _body = Node("Body", viewport);
+    _body.anchorMin = new Vector2(0, 1);
+    _body.anchorMax = new Vector2(1, 1);
+    _body.pivot = new Vector2(0.5f, 1);
+    _body.anchoredPosition = Vector2.zero;
+    _body.sizeDelta = Vector2.zero;
+    var bv = Add<VerticalLayoutGroup>(_body.gameObject);
+    bv.spacing = 6;
+    bv.childControlWidth = true;
+    bv.childControlHeight = true;
+    bv.childForceExpandWidth = true;
+    bv.childForceExpandHeight = false;
+    Add<ContentSizeFitter>(_body.gameObject).verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+    _scroll = Add<ScrollRect>(viewport.gameObject);
+    _scroll.content = _body;
+    _scroll.viewport = viewport;
+    _scroll.horizontal = false;
+    _scroll.vertical = true;
+    _scroll.movementType = ScrollRect.MovementType.Clamped;
+    _scroll.inertia = false;
+    _scroll.scrollSensitivity = 40;
+    var track = Node("Scrollbar", _scrollRow);
+    Width(track.gameObject, 6);
+    Add<Image>(track.gameObject).color = new Color(1, 1, 1, 0.06f);
+    var slide = Node("Sliding Area", track);
+    Stretch(slide);
+    var handle = Node("Handle", slide);
+    Stretch(handle);
+    var handleImage = Add<Image>(handle.gameObject);
+    handleImage.color = new Color(Gold.r, Gold.g, Gold.b, 0.7f);
+    var bar = Add<Scrollbar>(track.gameObject);
+    bar.handleRect = handle;
+    bar.targetGraphic = handleImage;
+    bar.direction = Scrollbar.Direction.BottomToTop;
+    _scroll.verticalScrollbar = bar;
+    _scroll.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
+    _dirty = true;
+  }
+
+  /// <summary>Every frame: the scroll area as tall as the rows, at most up to the screen's top (the panel grows up from
+  /// PanelBottom; above the rows the header and the panel's padding).</summary>
+  static void FitScroll()
+  {
+    if (_scrollRow == null || _scrollRow.WasCollected || _body == null || _body.WasCollected || !_open || _root == null || !_root.activeSelf)
+    {
+      return;
+    }
+    var bottom = _panel != null && !_panel.WasCollected ? _panel.anchoredPosition.y : Plugin.Cfg.PanelBottom.Value;
+    var max = 1080f - bottom - TopMargin - 26 - 6 - 16;
+    var h = Mathf.Clamp(_body.rect.height, 20, Mathf.Max(120, max));
+    var l = Layout(_scrollRow.gameObject);
+    if (Mathf.Abs(l.preferredHeight - h) > 0.5f)
+    {
+      l.preferredHeight = h;
+      l.minHeight = h;
+    }
+  }
+
+  static void Stretch(RectTransform r)
+  {
+    r.anchorMin = Vector2.zero;
+    r.anchorMax = Vector2.one;
+    r.offsetMin = Vector2.zero;
+    r.offsetMax = Vector2.zero;
+  }
+
+  /// <summary>The body again from the current state (after every click: a handful of rows).</summary>
+  static void Fill()
+  {
+    _dirty = false;
+    if (_body == null || _body.WasCollected)
+    {
+      return;
+    }
+    for (var i = _body.childCount - 1; i >= 0; i--)
+    {
+      var child = _body.GetChild(i).gameObject;
+      child.SetActive(false);
+      Object.Destroy(child);
+    }
+    if (_scrollRow != null && !_scrollRow.WasCollected)
+    {
+      _scrollRow.gameObject.SetActive(_open);
+    }
+    if (_foldLabel != null && !_foldLabel.WasCollected)
+    {
+      _foldLabel.text = _open ? "Minimise" : "Open";
+    }
+    if (_title != null && !_title.WasCollected)
+    {
+      _title.text = Picks.OnShow.Count > 0 ? $"Armoury ({Picks.OnShow.Count} on)" : "Armoury";
+    }
+    if (!_open)
+    {
+      return;
+    }
+    // Dec 20 (Dan: "if you are going to add a toggle, add it separately"): the Chaplain's hood and (same day) his back
+    // wing, the Company Master's wings, chest emblem and cloak, a row each.
+    foreach (var toggle in Picks.Archetype() != "" ? GameParts.TogglesOn(Picks.Archetype()) : Enumerable.Empty<GameParts.Toggle>())
+    {
+      var row = Row(_body, 28);
+      var tl = Label(row, toggle.Label, 13, Muted);
+      Width(tl.gameObject, 52);
+      var off = Picks.OnShow.ContainsKey(toggle.Id);
+      var id = toggle.Id;
+      Btn(row, off ? toggle.Off : toggle.On, () => ToggleOff(id), 0, true, toggle.Label).Label.color = off ? Gold : TextColor;
+    }
+    var ids = Picks.Available();
+    if (ids.Length == 0)
+    {
+      // Dec 22: pieces only on the units they fit (Picks.Fits): a Drop Pod has no bone any piece goes on.
+      var any = Directory.Exists(Pack.Root) && Directory.GetDirectories(Pack.Root).Any(d => File.Exists(Path.Combine(d, "part.json")));
+      Wrap(_body, any ? "No piece fits this unit." : "No pieces yet: they go in BepInEx/plugins/DoW4.Armoury/parts.", Muted);
+      return;
+    }
+    // Dec 16 (Andreas: "it runs way too long ... emblems should likely be accordions that open/close"): the pieces in
+    // groups, one group open at a time, two pieces a row, named without the group's word.
+    foreach (var group in Groups(ids))
+    {
+      var open = group.Key == _openGroup;
+      var onCount = group.Count(id => Picks.OnShow.ContainsKey(id));
+      var head = Row(_body, 28);
+      var (_, gl) = Btn(head, (open ? "–  " : "+  ") + Heading(group.Key), () =>
+      {
+        _openGroup = _openGroup == group.Key ? "" : group.Key;
+        Fill();
+      }, 0, false, "Group " + group.Key);
+      gl.alignment = TextAlignmentOptions.MidlineLeft;
+      gl.color = open ? Gold : TextColor;
+      var count = Label(head, onCount > 0 ? $"{onCount} on" : $"{group.Count()}", 13, onCount > 0 ? Gold : Muted);
+      count.alignment = TextAlignmentOptions.MidlineRight;
+      Width(count.gameObject, 44);
+      if (!open)
+      {
+        continue;
+      }
+      var list = group.ToArray();
+      for (var i = 0; i < list.Length; i += 2)
+      {
+        var row = Row(_body, 28);
+        Spacer(row, 12);
+        for (var j = i; j < i + 2; j++)
+        {
+          if (j >= list.Length)
+          {
+            Spacer(row);
+            continue;
+          }
+          var id = list[j];
+          var on = Picks.OnShow.ContainsKey(id);
+          var (img, label) = Btn(row, ShortName(SafeName(id)) + (id == _selected && on ? " (picked)" : ""), () => Toggle(id), 0, true, "Piece " + id);
+          // a hero pauldron not read yet: greyed (GameParts.Note says which hero to show)
+          label.color = on ? Gold : GameParts.Owns(id) && !GameParts.Captured(id) ? Muted : TextColor;
+          if (on)
+          {
+            img.color = PickedColor;
+          }
+        }
+      }
+      if (group.Key == GameParts.Group)
+      {
+        Wrap(_body, GameParts.Note(), Muted);
+      }
+    }
+    if (Picks.OnShow.Count > 0 && Travel(Picks.SchemeId()) is { } travel)
+    {
+      Wrap(_body, travel, Muted);
+    }
+    if (_selected == "" || Picks.Find(_selected) is not { } m || !m.Alive)
+    {
+      Wrap(_body, "Open a group and click a piece to put it on the unit on show. Click it again to pick it for the controls below.", Muted);
+      return;
+    }
+    Line(_body);
+    var pack = m.Pack;
+    Caption(_body, m.Custom ? $"{pack.Name}: on the {Attach.BoneLabel(m.Bone.name)}" : $"{pack.Name}: {MountLabel(m.MountName)}");
+    if (pack.Mounts.Length > 1 || m.Custom)
+    {
+      var places = Row(_body, 28);
+      foreach (var mount in pack.Mounts)
+      {
+        var (_, l) = Btn(places, ShortLabel(mount), () => Rebuild(m, mount, m.PaintAs), 0, true, "Place " + mount);
+        l.color = mount == m.MountName ? Gold : TextColor;
+      }
+    }
+    // 0.4.0: click on the unit to put the piece there; the bone view shows while this is on.
+    var click = Row(_body, 28);
+    var (_, cl) = Btn(click, Attach.Placing ? "Placing: click the unit" : "Click to place", () =>
+    {
+      Attach.SetPlacing(!Attach.Placing);
+      Fill();
+    }, 0, true, "Click place");
+    cl.color = Attach.Placing ? Gold : TextColor;
+    if (Attach.Placing)
+    {
+      var (_, bl) = Btn(click, Attach.Skeleton ? "Bones: on" : "Bones: off", () =>
+      {
+        Attach.Skeleton = !Attach.Skeleton;
+        Fill();
+      }, 104, true, "Bones");
+      bl.color = Attach.Skeleton ? Gold : TextColor;
+      Wrap(_body, Attach.Status != "" ? Attach.Status
+        : "Click the unit where the piece goes: it sits on the surface there and moves with the bone under it. Gold marks are its usual places. Click the button again when done.", Muted);
+    }
+    // Step 2 / Freehand (Andreas, Dec 16: "limit free hand to the selected accessory"): while on, Freehand strokes go on
+    // this piece alone, on its own paint, never on the armour under it. Shown only with Freehand loaded.
+    if (FreehandLoaded)
+    {
+      var paint = Row(_body, 28);
+      var only = PaintOnly == pack.Id;
+      var (_, pl) = Btn(paint, only ? "Freehand: this piece only" : "Freehand: whole unit", () =>
+      {
+        PaintOnly = PaintOnly == pack.Id ? "" : pack.Id;
+        Fill();
+      }, 0, true, "Freehand piece");
+      pl.color = only ? Gold : TextColor;
+    }
+    var out1 = Mounts.DirOf(m.MountName);
+    Controls("Move", new (string, Action)[]
+    {
+      ("Left", () => Move(m, Vector3.left)),
+      ("Right", () => Move(m, Vector3.right)),
+      ("Up", () => Move(m, Vector3.up)),
+      ("Down", () => Move(m, Vector3.down)),
+      ("Out", () => Move(m, out1)),
+      ("In", () => Move(m, -out1)),
+    });
+    Controls("Turn", new (string, Action)[]
+    {
+      ("Turn L", () => Turn(m, new Vector3(0, -Angle, 0))),
+      ("Turn R", () => Turn(m, new Vector3(0, Angle, 0))),
+      ("Tilt +", () => Turn(m, new Vector3(Angle, 0, 0))),
+      ("Tilt -", () => Turn(m, new Vector3(-Angle, 0, 0))),
+      ("Lean L", () => Turn(m, new Vector3(0, 0, Angle))),
+      ("Lean R", () => Turn(m, new Vector3(0, 0, -Angle))),
+    });
+    var size = Row(_body, 28);
+    var sl = Label(size, "Size", 13, Muted);
+    Width(sl.gameObject, 44);
+    Btn(size, "-", () => Size(m, 1 / 1.05f), 40, true, "Size -");
+    Btn(size, "+", () => Size(m, 1.05f), 40, true, "Size +");
+    Label(size, $"{m.Scale * 100:0}%", 14, TextColor).alignment = TextAlignmentOptions.Center;
+    Btn(size, "Reset", () => Reset(m), 0, true, "Reset");
+    Btn(size, "Remove", () => Toggle(pack.Id, true), 80, true, "Remove");
+    // Dec 19 (Discord): the Warsuit pilot helmet's targeting module over the other eye; any piece mirrors left to right.
+    var flip = Row(_body, 28);
+    var fl = Label(flip, "Side", 13, Muted);
+    Width(fl.gameObject, 44);
+    Btn(flip, m.Mirror ? "Mirrored: on" : "Mirrored: off", () => Mirror(m), 0, true, "Mirror").Label.color = m.Mirror ? Gold : TextColor;
+    if (m.Bare)
+    {
+      Wrap(_body, "Hidden: this unit has no helmet. Put a helmet piece on to show it.", Muted);
+    }
+
+    // One button per material the unit's scheme doesn't paint: its own colour, or one of the scheme's painted colours.
+    var unpainted = Mounts.Unpainted(pack);
+    if (unpainted.Length > 0)
+    {
+      // Dec 19 (Andreas: the labels went "GLA...", "MET..." with eight materials in one row): three to a row.
+      RectTransform? colours = null;
+      var inRow = 0;
+      foreach (var mat in unpainted)
+      {
+        if (colours == null || inRow == 3)
+        {
+          colours = Row(_body, 30);
+          inRow = 0;
+        }
+        inRow++;
+        var now = Paints.Of(m.PaintAs, mat, unpainted);
+        var cloth = PartNumbers.Cloths.Contains(mat);
+        var (_, l) = Btn(colours, $"{Cap(Nice(mat))}: {(cloth && now == "" ? "auto" : ColourLabel(now))}", () => Rebuild(m, m.MountName, Paints.Next(m.PaintAs, mat, unpainted)), 0, true, "Colours " + mat);
+        l.color = now == "" ? TextColor : Gold;
+      }
+      Wrap(_body, $"This unit's scheme has no colour for {string.Join(", ", unpainted.Select(Nice))}. Click one to try the scheme's painted colours on it, or keep the piece's own."
+        + string.Concat(m.ClothHow.Select(kv => $" {Cap(Nice(kv.Key))} on auto: {kv.Value}.")), Muted);
+    }
+  }
+
+  static bool? _freehand;
+
+  /// <summary>DoW4 Painter's Freehand is loaded (it asks PieceParts.Selected).</summary>
+  static bool FreehandLoaded => _freehand ??= AppDomain.CurrentDomain.GetAssemblies().Any(a => a.GetName().Name == "DoW4Painter.Freehand");
+
+  static string Cap(string s) => s.Length > 0 ? char.ToUpperInvariant(s[0]) + s[1..] : s;
+
+  /// <summary>Whether the pieces go with the scheme's codes (null without DoW4 Painter, which carries them).</summary>
+  static string? Travel(string scheme) =>
+    !Share.Painter ? null
+    : Share.TooBig == scheme ? "Too many pieces on this scheme for its codes: codes keep the last set that fit."
+    : !Share.Own(scheme) ? "A game scheme: its pieces stay on this PC. Pieces on your own saved schemes go with their scheme codes."
+    : "Kept with this scheme: scheme codes you make from it bring the pieces along.";
+
+  static void Controls(string title, (string Label, Action Click)[] buttons)
+  {
+    var row = Row(_body!, 28);
+    var t = Label(row, title, 13, Muted);
+    Width(t.gameObject, 44);
+    foreach (var (label, click) in buttons)
+    {
+      Btn(row, label, click, 0, true, title + " " + label);
+    }
+  }
+
+  // --- Actions ---
+
+  /// <summary>The first piece on show for the controls (not the hood toggle).</summary>
+  static string FirstPicked() => Picks.OnShow.Keys.FirstOrDefault(k => !GameParts.IsToggle(k)) ?? "";
+
+  /// <summary>A built-in toggle's parts off (its piece on) or on again (the Chaplain's hood, his wing ...).</summary>
+  static void ToggleOff(string id)
+  {
+    try
+    {
+      if (Picks.OnShow.ContainsKey(id))
+      {
+        Picks.TakeOff(id);
+      }
+      else
+      {
+        Picks.PutOn(id);
+      }
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogWarning($"Armoury: {id}: {e.Message}");
+    }
+    if (_selected == id || Picks.Find(_selected) == null)
+    {
+      _selected = FirstPicked();
+    }
+    Fill();
+  }
+
+  static void Toggle(string id, bool remove = false)
+  {
+    if (GameParts.Owns(id) && !GameParts.Captured(id) && !Picks.OnShow.ContainsKey(id))
+    {
+      // not read yet: the group's note says which hero to show
+      Fill();
+      return;
+    }
+    try
+    {
+      if (Picks.OnShow.ContainsKey(id))
+      {
+        if (remove || id == _selected)
+        {
+          if (remove)
+          {
+            Picks.TakeOff(id);
+            _selected = FirstPicked();
+          }
+        }
+        else
+        {
+          _selected = id;
+        }
+      }
+      else
+      {
+        Picks.PutOn(id);
+        _selected = id;
+      }
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogWarning($"Armoury: {id}: {e.Message}");
+    }
+    Fill();
+  }
+
+  /// <summary>The piece on show for a button made earlier: one built again since (the dev bridge's tangents, Dec 16: a
+  /// colour click after it put a second seal on) is found by its pack.</summary>
+  static Mounted Now(Mounted m) => Mounts.List.Contains(m) ? m : Picks.Find(m.Pack.Id) ?? m;
+
+  static void Move(Mounted m, Vector3 by)
+  {
+    m = Now(m);
+    m.Offset += by * Step;
+    Picks.Changed(m);
+  }
+
+  static void Turn(Mounted m, Vector3 by)
+  {
+    m = Now(m);
+    m.Turn += by;
+    Picks.Changed(m);
+  }
+
+  static void Size(Mounted m, float by)
+  {
+    m = Now(m);
+    m.Scale = Math.Clamp(m.Scale * by, 0.3f, 3f);
+    Picks.Changed(m);
+    Fill();
+  }
+
+  static void Mirror(Mounted m)
+  {
+    m = Now(m);
+    m.Mirror = !m.Mirror;
+    Picks.Changed(m);
+    Fill();
+  }
+
+  static void Reset(Mounted m)
+  {
+    m = Now(m);
+    m.Offset = Vector3.zero;
+    m.Turn = Vector3.zero;
+    m.Scale = 1f;
+    Picks.Changed(m);
+    Fill();
+  }
+
+  static void Rebuild(Mounted m, string mount, string paintAs)
+  {
+    m = Now(m);
+    try
+    {
+      Picks.Rebuild(m, mount, paintAs);
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogWarning($"Armoury: {m.Pack.Id}: {e.Message}");
+    }
+    Fill();
+  }
+
+  static string ColourLabel(string paintAs) => paintAs == "" || paintAs == Paints.Own ? "own" : "scheme " + paintAs[^1];
+
+  internal static string MountLabel(string mount) => mount == Mounts.Custom ? "Clicked spot" : MountLabels.TryGetValue(mount, out var l) ? l : mount;
+
+  /// <summary>For the place buttons (five fit in a row): "L thigh", "R knee".</summary>
+  static string ShortLabel(string mount) => MountLabel(mount).Replace("Left ", "L ").Replace("Right ", "R ");
+
+  static string Nice(string material) => material.Replace('_', ' ');
+
+  /// <summary>The pieces by group, in the panel's order.</summary>
+  static IEnumerable<IGrouping<string, string>> Groups(string[] ids) =>
+    ids.GroupBy(GroupOf).OrderBy(g => Array.IndexOf(GroupOrder, g.Key) is var k && k >= 0 ? k : g.Key == "Other" ? 999 : 500).ThenBy(g => g.Key);
+
+  /// <summary>A group's heading: "(dev)" after a group that isn't in the first public version (none marked when
+  /// release.json couldn't be read).</summary>
+  static string Heading(string group) => Release.First.Length == 0 || Release.First.Contains(group) ? group : group + " (dev)";
+
+  /// <summary>Dev bridge "groups": the headings the panel shows for the unit on show, in order, with their counts.</summary>
+  internal static string GroupList() =>
+    $"on {(Picks.Archetype() is { Length: > 0 } a ? a : "(none)")}: " + string.Join(" | ", Groups(Picks.Available()).Select(g => $"{Heading(g.Key)} {g.Count()}"));
+
+  static (string[] First, string[] Dev) ReadRelease()
+  {
+    var first = ReadList("release.json", "first_version", true);
+    var dev = ReadList("release.json", "dev_only", false).Concat(ReadList("release.local.json", "dev_only", false))
+      .Where(g => !first.Contains(g)).Distinct().ToArray();
+    return (first, dev);
+  }
+
+  /// <summary>A list of strings from an embedded release file ("release.json" or, in dev builds, "release.local.json").</summary>
+  static string[] ReadList(string file, string key, bool required)
+  {
+    try
+    {
+      using var s = typeof(Panel).Assembly.GetManifestResourceStream("DoW4.Armoury." + file);
+      if (s == null)
+      {
+        if (required) Plugin.Logger.LogWarning($"Armoury: {file} missing from the DLL: no group marked (dev)");
+        return Array.Empty<string>();
+      }
+      using var doc = System.Text.Json.JsonDocument.Parse(s);
+      return doc.RootElement.TryGetProperty(key, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.Array
+        ? v.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x != "").ToArray()
+        : Array.Empty<string>();
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogWarning($"Armoury: {file} not read: " + e.Message);
+      return Array.Empty<string>();
+    }
+  }
+
+  /// <summary>A piece's group: its part.json "group", else from its id.</summary>
+  internal static string GroupOf(string id)
+  {
+    try
+    {
+      if (Picks.Meta(id).Group is { Length: > 0 } g)
+      {
+        return g;
+      }
+    }
+    catch
+    {
+      // a pack that didn't load: by its id
+    }
+    return id.StartsWith("emblem-sculpted") ? "Sculpted emblems"
+      : id.StartsWith("emblem") ? "Emblems"
+      : id.StartsWith("wax-seal") || id.StartsWith("purity-seal") ? "Purity Seals"
+      : id.StartsWith("weapon") ? "Weapon charms"
+      : id.StartsWith("helmet") ? "DoW4 Helmets"
+      : id.StartsWith("pauldron") || id.StartsWith("shoulder") ? "Shoulders"
+      : id.StartsWith("chest") ? "Chest"
+      : id.StartsWith("back") ? "Back"
+      : id.StartsWith("belt") ? "Belt"
+      : "Other";
+  }
+
+  /// <summary>A piece's name inside its group: "Sculpted emblem: cross" -> "Cross", "Cross emblem" -> "Cross".</summary>
+  static string ShortName(string name)
+  {
+    var colon = name.IndexOf(": ", StringComparison.Ordinal);
+    if (colon > 0 && colon + 2 < name.Length)
+    {
+      return Cap(name[(colon + 2)..]);
+    }
+    return name.EndsWith(" emblem", StringComparison.OrdinalIgnoreCase) ? name[..^" emblem".Length]
+      : name.EndsWith(" pauldron", StringComparison.OrdinalIgnoreCase) ? name[..^" pauldron".Length] : name;
+  }
+
+  static string SafeName(string id)
+  {
+    try
+    {
+      return Picks.Meta(id).Name;
+    }
+    catch
+    {
+      return id;
+    }
+  }
+
+  /// <summary>Dev bridge: clicks the panel's button with that name ("Piece back-banner", "Move Out", "Colours"...).</summary>
+  internal static string Press(string name)
+  {
+    if (_root == null || _root.WasCollected || !_root.activeSelf)
+    {
+      return "panel not on screen";
+    }
+    foreach (var c in _root.GetComponentsInChildren(Il2CppType.Of<Button>(), false))
+    {
+      var b = c.Cast<Button>();
+      if (b.gameObject.name.Equals("Armoury " + name, StringComparison.OrdinalIgnoreCase))
+      {
+        b.onClick.Invoke();
+        return "pressed " + name;
+      }
+    }
+    return "no button " + name;
+  }
+
+  internal static string Describe()
+  {
+    if (_root == null || _root.WasCollected)
+    {
+      return "panel not built";
+    }
+    var names = new List<string>();
+    foreach (var c in _root.GetComponentsInChildren(Il2CppType.Of<Button>(), false))
+    {
+      names.Add(c.Cast<Button>().gameObject.name.Replace("Armoury ", ""));
+    }
+    var picked = Picked;
+    return $"panel {(_root.activeSelf ? "shown" : "hidden")}, key {Picks.Key}, on show [{string.Join(", ", Picks.OnShow.Keys)}], picked {_selected}"
+      + (picked != null ? $" ({picked.MountName} on {picked.Bone.name})" : "") + $", placing {Attach.Placing}; buttons: {string.Join(" | ", names)}";
+  }
+
+  // --- Unity UI pieces (as DoW4 Painter's Ui.cs) ---
+
+  static TMP_FontAsset? GameFont()
+  {
+    foreach (var obj in Object.FindObjectsByType(Il2CppType.Of<TMP_Text>(), FindObjectsSortMode.None))
+    {
+      var t = obj.Cast<TMP_Text>();
+      if (t.isActiveAndEnabled && t.font != null)
+      {
+        return t.font;
+      }
+    }
+    return null;
+  }
+
+  internal static T Add<T>(GameObject go) where T : Component => go.AddComponent(Il2CppType.Of<T>()).Cast<T>();
+
+  internal static RectTransform Node(string name, Transform parent)
+  {
+    var go = new GameObject(name);
+    go.transform.SetParent(parent, false);
+    return Add<RectTransform>(go);
+  }
+
+  static RectTransform Row(RectTransform parent, float height)
+  {
+    var r = Node("Row", parent);
+    var h = Add<HorizontalLayoutGroup>(r.gameObject);
+    h.spacing = 6;
+    h.childControlWidth = true;
+    h.childControlHeight = true;
+    h.childForceExpandWidth = false;
+    h.childForceExpandHeight = true;
+    Height(r.gameObject, height);
+    return r;
+  }
+
+  static void Spacer(RectTransform parent) => Flex(Node("Space", parent).gameObject);
+
+  static void Spacer(RectTransform parent, float width) => Width(Node("Space", parent).gameObject, width);
+
+  static void Line(RectTransform parent)
+  {
+    var l = Node("Line", parent);
+    Add<Image>(l.gameObject).color = LineColor;
+    Height(l.gameObject, 1);
+  }
+
+  static void Frame(GameObject go, Color color)
+  {
+    var o = Add<Outline>(go);
+    o.effectColor = color;
+    o.effectDistance = new Vector2(1, -1);
+  }
+
+  static TextMeshProUGUI Label(RectTransform parent, string text, float size, Color color)
+  {
+    var r = Node("Text", parent);
+    var t = Add<TextMeshProUGUI>(r.gameObject);
+    if (_font != null)
+    {
+      t.font = _font;
+    }
+    t.fontSize = size;
+    t.color = color;
+    t.alignment = TextAlignmentOptions.MidlineLeft;
+    t.enableWordWrapping = false;
+    t.overflowMode = TextOverflowModes.Ellipsis;
+    t.raycastTarget = false;
+    t.text = text;
+    return t;
+  }
+
+  static void Caption(RectTransform parent, string text)
+  {
+    var t = Label(parent, text, 14, Muted);
+    t.fontStyle = FontStyles.UpperCase;
+    Height(t.gameObject, 17);
+  }
+
+  /// <summary>A note over several lines.</summary>
+  static void Wrap(RectTransform parent, string text, Color color)
+  {
+    var t = Label(parent, text, 13, color);
+    t.enableWordWrapping = true;
+    t.overflowMode = TextOverflowModes.Overflow;
+  }
+
+  static (Image Img, TextMeshProUGUI Label) Btn(RectTransform parent, string text, Action click, float width, bool small, string? name = null)
+  {
+    var r = Node("Armoury " + (name ?? text), parent);
+    var img = Add<Image>(r.gameObject);
+    img.color = ButtonColor;
+    Frame(r.gameObject, LineColor);
+    var b = Add<Button>(r.gameObject);
+    b.targetGraphic = img;
+    var c = b.colors;
+    c.normalColor = Color.white;
+    c.highlightedColor = new Color(1.8f, 1.6f, 1.25f, 1f);
+    c.pressedColor = new Color(0.8f, 0.7f, 0.5f, 1f);
+    c.selectedColor = Color.white;
+    b.colors = c;
+    b.onClick.AddListener((UnityEngine.Events.UnityAction)click);
+    var label = Label(r, text, small ? 12 : 15, TextColor);
+    label.alignment = TextAlignmentOptions.Center;
+    label.fontStyle = FontStyles.UpperCase;
+    label.rectTransform.anchorMin = Vector2.zero;
+    label.rectTransform.anchorMax = Vector2.one;
+    label.rectTransform.offsetMin = new Vector2(4, 0);
+    label.rectTransform.offsetMax = new Vector2(-4, 0);
+    if (width > 0)
+    {
+      Width(r.gameObject, width);
+    }
+    else
+    {
+      Flex(r.gameObject);
+    }
+    return (img, label);
+  }
+
+  static LayoutElement Layout(GameObject go)
+  {
+    var found = go.GetComponent(Il2CppType.Of<LayoutElement>());
+    return found != null ? found.Cast<LayoutElement>() : Add<LayoutElement>(go);
+  }
+
+  static void Height(GameObject go, float h)
+  {
+    var l = Layout(go);
+    l.preferredHeight = h;
+    l.minHeight = h;
+    l.flexibleHeight = 0;
+  }
+
+  static void Width(GameObject go, float w)
+  {
+    var l = Layout(go);
+    l.preferredWidth = w;
+    l.minWidth = w;
+    l.flexibleWidth = 0;
+  }
+
+  static void Flex(GameObject go) => Layout(go).flexibleWidth = 1;
+}

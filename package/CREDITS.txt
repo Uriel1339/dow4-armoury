@@ -1,0 +1,33 @@
+DoW4 Armoury {{VERSION}}: credits
+
+CODE
+DoW4 Armoury by Uriel1339 (dow4painter.com), written with help from Claude (AI).
+Source: published on GitHub so players can check what the mod does and build it themselves.
+It runs on BepInEx (https://github.com/BepInEx/BepInEx), HarmonyX and Il2CppInterop, which come
+with the BepInEx Pack for Dawn of War IV and are not in this zip.
+
+
+WHERE THE PIECES COME FROM
+
+Some pieces come from Dawn of War IV's, Warhammer 40,000: Space Marine 2's and Star Wars Zero
+Company's own models. They belong to their owners and are included only so the pieces work in Dawn of War IV's Army Painter.
+
+- DoW4 Helmets: meshes and maps taken from Dawn of War IV's unit models (KING Art Games / Deep
+  Silver). The Helmet crest is our own model; "no hood" holds no mesh (it only hides the hood).
+- DoW4 Pauldrons: included, with no files in this zip: the mod builds them from your own copy of
+  Dawn of War IV while it runs.
+- DoW4 Heads: meshes and maps taken from Dawn of War IV's unit models.
+- Arms: the Cadian Guardsman arms from Dawn of War IV's models.
+- Cockpit: the Sentinel dashboard and the Warsuit pilot from Dawn of War IV's models.
+- Back: our own models (banner, candles), made for the Armoury.
+- SM2 CHAPTER HELMETS, SM2 HELMETS: meshes and maps converted from Warhammer 40,000: Space Marine 2's
+  models (Saber Interactive / Focus Entertainment).
+- ZC helmets: meshes and maps converted from Star Wars Zero Company's models (Lucasfilm / Bit
+  Reactor / Electronic Arts).
+
+Warhammer 40,000, Space Marine and Dawn of War are trademarks of Games Workshop Limited.
+Dawn of War IV is by KING Art Games, published by Deep Silver. Space Marine 2 is by Saber
+Interactive, published by Focus Entertainment. Star Wars is a trademark of Lucasfilm Ltd.; Star
+Wars Zero Company is by Bit Reactor, published by Electronic Arts.
+
+This is a fan project, not made or endorsed by any of them.

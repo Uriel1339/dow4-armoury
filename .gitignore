@@ -1,0 +1,45 @@
+# The public repo holds code only. Everything here is left out unless listed below, so new folders and files
+# (packs, meshes, textures, modelling sources, research notes) stay private until someone lists them on purpose.
+/*
+
+!/.gitignore
+!/README.md
+!/LICENSE
+!/*.cs
+!/Armoury.csproj
+!/Directory.Build.props
+!/release.json
+!/package.ps1
+!/nexus-upload.ps1
+!/package/
+/package/*
+!/package/README.txt
+!/package/CREDITS.txt
+
+# Never public, even if listed above by mistake.
+*.bak*
+*.dll
+*.pdb
+*.png
+*.jpg
+*.glb
+*.gltf
+*.obj
+*.fbx
+*.blend
+*.tpl
+*.zip
+*.env
+.env*
+__pycache__/
+bin/
+obj/
+dist/
+parts/
+parts-removed/
+local-parts/
+cancelled-parts/
+modelling/
+research/
+*sm2*/
+*zc*/

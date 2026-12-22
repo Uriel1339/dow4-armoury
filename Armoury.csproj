@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>DoW4.Armoury</AssemblyName>
+    <RootNamespace>DoW4.Armoury</RootNamespace>
+    <Version>0.4.0</Version>
+    <Product>DoW4 Armoury</Product>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The decal baker's ModelRenderTexture and the Painter's model controller. -->
+    <Reference Include="KingArt.Rendering.DecalBaker.Runtime"><HintPath>$(Interop)\KingArt.Rendering.DecalBaker.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <!-- 0.4.0: the Painter's part picking input (its base class and input types), blocked while the place mode has the click. -->
+    <Reference Include="Dow4.WorldMap"><HintPath>$(Interop)\Dow4.WorldMap.dll</HintPath><Private>false</Private></Reference>
+    <!-- HoverShade: HDRP's material setup for the see-through hover copy. -->
+    <Reference Include="Unity.RenderPipelines.HighDefinition.Runtime"><HintPath>$(Interop)\Unity.RenderPipelines.HighDefinition.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="Unity.RenderPipelines.Core.Runtime"><HintPath>$(Interop)\Unity.RenderPipelines.Core.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.Input.Public"><HintPath>$(Interop)\KingArt.Input.Public.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Dec 22: the first public version's groups (Panel reads it; a packaging step reads the same file). -->
+    <EmbeddedResource Include="release.json" LogicalName="DoW4.Armoury.release.json" />
+    <!-- Dev builds only: the developer's own groups (release.local.json, not in the public repo). package.ps1 builds
+         with PublicBuild=true, so release DLLs never carry it. -->
+    <EmbeddedResource Include="release.local.json" LogicalName="DoW4.Armoury.release.local.json" Condition="Exists('release.local.json') And '$(PublicBuild)' != 'true'" />
+  </ItemGroup>
+</Project>

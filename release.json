@@ -1,0 +1,15 @@
+{
+  "_about": "Armoury groups of the public release (Dec 22 2026). Embedded in the DLL: the panel lists these groups first, in this order. package.ps1 ships only the packs whose panel group (part.json \"group\", else Panel.GroupOf's id rule) is listed in first_version. A developer's own groups and held-back packs go in release.local.json, which is not in this repo and not in release builds.",
+  "first_version": ["DoW4 Helmets", "DoW4 Pauldrons", "Back", "Arms", "Cockpit", "DoW4 Heads", "SM2 CHAPTER HELMETS", "SM2 HELMETS", "ZC helmets"],
+  "packs_hold": {
+    "DoW4 Helmets": "meshes and maps extracted from Dawn of War IV's files (no-hood: none, hide only; Helmet crest: our own model)",
+    "DoW4 Pauldrons": "no pack files: read from the player's own game models while it runs (GameParts), cached on that PC",
+    "Back": "our own models (modelling handoff: back-banner, back-candles)",
+    "Arms": "mesh and maps extracted from Dawn of War IV's files (Cadian Guardsman arms)",
+    "Cockpit": "meshes and maps extracted from Dawn of War IV's files (Sentinel dashboard, Warsuit pilot)",
+    "DoW4 Heads": "meshes and maps extracted from Dawn of War IV's files (albedo.png included)",
+    "SM2 CHAPTER HELMETS": "meshes and maps converted from Space Marine 2's files",
+    "SM2 HELMETS": "meshes and maps converted from Space Marine 2's files",
+    "ZC helmets": "meshes and maps converted from Star Wars Zero Company's files (27 full-head helmets)"
+  }
+}
