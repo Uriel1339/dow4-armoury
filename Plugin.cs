@@ -39,7 +39,7 @@ namespace DoW4.Armoury;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.armoury";
-  public const string Version = "0.4.3";
+  public const string Version = "0.4.4";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -60,8 +60,25 @@ public class Plugin : BasePlugin
     harmony.PatchAll(typeof(PlaceInput));
     harmony.PatchAll(typeof(SelWatch));
     AddComponent<Driver>();
+    // Its section of the shared Mods in multiplayer menu: a placeholder until the Armoury shows pieces in battles.
+    MpGuard = DoW4.Shared.MultiplayerMenu.Guard("armoury");
+    DoW4.Shared.MultiplayerMenu.Add(Logger, "armoury", 30, "Armoury",
+      "Placeholder: the Armoury has no battle support yet (battles show stock models), so this changes nothing for now. "
+      + "Battle support will read it.",
+      () => Cfg.Multiplayer.Value, v => Cfg.Multiplayer.Value = v, () => Cfg.Multiplayer.Value && !MpGuard.Safe,
+      () => Cfg.Multiplayer.Value && MpGuard.Use(), () => Cfg.Multiplayer.Value && MpGuard.Safe ? DoW4.Shared.MultiplayerMenu.SafeNote : "");
     Logger.LogInfo($"DoW4 Armoury {Version} loaded ({(Cfg.Enabled.Value ? "on" : "off")})");
   }
+
+  /// <summary>Crash safety for [Multiplayer] Armoury (a session that ended in a multiplayer battle with it on keeps it off
+  /// for the next one).</summary>
+  internal static DoW4.Shared.MultiplayerMenu.CrashGuard MpGuard = null!;
+
+  /// <summary>For battle support (none yet: battles show stock models): pieces stay off in this battle. multiplayer: the
+  /// battle is a multiplayer one (the dev bridges' "pretend" makes any battle count); then only [Multiplayer] Armoury
+  /// on lets them through, on this PC only. Ask it only from battle code.</summary>
+  internal static bool BattleStock(bool multiplayer) =>
+    (multiplayer || DoW4.Shared.MultiplayerMenu.Pretend) && !(Cfg.Multiplayer.Value && MpGuard.Use());
 }
 
 internal sealed class Settings
@@ -70,12 +87,14 @@ internal sealed class Settings
   internal readonly ConfigEntry<bool> Bridge;
   internal readonly ConfigEntry<float> PanelLeft;
   internal readonly ConfigEntry<float> PanelBottom;
+  internal readonly ConfigEntry<bool> Multiplayer;
 
   internal Settings(ConfigFile c)
   {
     Enabled = c.Bind("General", "Enabled", true, "Parts on the Painter's units: the Armoury panel in the Painter (bottom left).");
     PanelLeft = c.Bind("Panel", "Left", 16f, "The panel's left edge, in pixels of a 1920 x 1080 screen.");
     PanelBottom = c.Bind("Panel", "Bottom", 110f, "The panel's bottom edge, in pixels of a 1920 x 1080 screen (it grows upwards).");
+    Multiplayer = c.Bind("Multiplayer", "Armoury", false, "Placeholder until the Armoury shows pieces in battles (it has no battle support yet; battles show stock models). Then, at your own risk: pieces in multiplayer battles too, on your screen only. Also a tick box in the game's Settings, Game, Multiplayer & Co-op.");
     Bridge = c.Bind("Dev", "Bridge", false, new ConfigDescription("For testing: run commands from BepInEx/config/DoW4.Armoury/dev-cmd.txt.", null, "Advanced"));
   }
 }
@@ -90,6 +109,8 @@ internal sealed class Driver : MonoBehaviour
 
   void Update()
   {
+    // The shared Mods in multiplayer menu (drawn by one of the mods that carry it).
+    DoW4.Shared.MultiplayerMenu.Tick();
     try
     {
       if (Plugin.Cfg.Enabled.Value)
@@ -118,6 +139,8 @@ internal sealed class Driver : MonoBehaviour
       Told(e);
     }
   }
+
+  void OnApplicationQuit() => DoW4.Shared.MultiplayerMenu.Quit();
 
   /// <summary>The bone view after the animation, so its marks sit on this frame's pose.</summary>
   void LateUpdate()
@@ -232,6 +255,7 @@ internal static class Bridge
       case "load":
       {
         Picks.Forget(a[1]);
+        Picks.Rescan();
         var t = System.Diagnostics.Stopwatch.StartNew();
         var p = Pack.Load(Path.Combine(Pack.Root, a[1]));
         Packs[a[1]] = p;
@@ -581,6 +605,53 @@ internal static class Bridge
           ? FormattableString.Invariant($"{bp}/{mt} '{name}' at {dist:0.000} m; all piece parts [{string.Join(" ", PieceParts.Parts().Select(p => $"{p / 32}/{p % 32}"))}]")
           : "no piece in front there";
       }
+      // Dec 23: slots, search, sub-groups, the bake mesh's space (gradients)
+      case "slot":
+        // slot <id> [mount]: the piece's slot rule (Slots) and what it would take off now
+        return Slots.Describe(a[1], a.Length > 2 ? a[2] : Picks.FitMount(a[1]) ?? "");
+      case "search":
+        // search [text]: types it into the panel's search box ("search" alone clears it)
+        return Panel.Search(string.Join(' ', a.Skip(1)));
+      case "searchfocus":
+        // searchfocus [on|off]: the search box takes or lets go of the keyboard (TypeGuard check)
+        return Panel.SearchFocus(a.Length > 1 ? a[1] : "");
+      case "bakespace":
+        // bakespace [rest|model|off]: where piece bake meshes sit (gradients); with a mode, every piece baked again.
+        // bakespace shift x y z: metres added to the pieces' bake positions, a test that the bake reads them (Dec 23).
+        if (a.Length > 1 && a[1] is "rest" or "model" or "off")
+        {
+          BakeSpace.Mode = a[1];
+          return Bake.All() + "\n" + BakeSpace.Describe();
+        }
+        if (a.Length > 4 && a[1] == "shift")
+        {
+          BakeSpace.Shift = new Vector3(F(a, 2), F(a, 3), F(a, 4));
+          return Bake.All() + "\n" + BakeSpace.Describe();
+        }
+        return BakeSpace.Describe();
+      case "posmap":
+        // posmap [on|off]: each piece bake's own position map (gradients, decals; BakeSpace.PosMap); with a value, every
+        // piece baked again
+        if (a.Length > 1 && a[1] is "on" or "off")
+        {
+          BakeSpace.PosMap = a[1];
+          return $"position map {BakeSpace.PosMap}\n" + Bake.All();
+        }
+        return $"position map {BakeSpace.PosMap}";
+      case "posprobe":
+        // posprobe: binds made, each piece's bake mesh and position map, what "_PositionTexture" holds (BakeSpace.Probe)
+        return BakeSpace.Probe();
+      case "fitturn":
+        // fitturn x y z | off: degrees that replace every fit_on "turn" (heads on other armies); put the head on again
+        if (a.Length > 3)
+        {
+          Picks.FitTurnOverride = new Vector3(F(a, 1), F(a, 2), F(a, 3));
+        }
+        else if (a.Length > 1 && a[1] == "off")
+        {
+          Picks.FitTurnOverride = null;
+        }
+        return $"fit turn override {(Picks.FitTurnOverride is { } ft ? FormattableString.Invariant($"({ft.x:0}, {ft.y:0}, {ft.z:0})") : "off")}";
       default:
         return "commands: panel, press <button>, packs, load <id>, mount <id> [mount], unmount, offset x y z, turn x y z, scale s, bodypart n, bake [a|b], plain, hide, info, regions; "
           + "placing [on|off], bones [on|off], hit x y, placeat x y, placebone <bone|mount> [dx dy], aim <bone|mount>, check, bonemap, view, pose; "

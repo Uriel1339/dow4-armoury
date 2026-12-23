@@ -81,6 +81,9 @@ internal static class Bake
     {
       Release(m);
     }
+    // Dec 23: gradients (and patterns) read the bake mesh's positions: the piece's as it sits on the unit (BakeSpace),
+    // set before a new baker is made too.
+    var space = BakeSpace.Apply(m);
     if (m.Data == null)
     {
       m.BodyOf = body;
@@ -130,6 +133,9 @@ internal static class Bake
     }
     m.Baker!._stack = stack;
     var t = System.Diagnostics.Stopwatch.StartNew();
+    // Dec 23 round 3: the piece's own position map (gradients), drawn for this bake and bound when it draws
+    // (BakeSpace.Begin, SceneHooks).
+    var posNote = BakeSpace.Begin(m, src._library);
     m.Baker.Bake(m.Rt!);
     var ms = t.Elapsed.TotalMilliseconds;
     Material shown;
@@ -149,7 +155,7 @@ internal static class Bake
     Cutout.Sync(m);
     var mips = (Mips ? RemakeMips(shown) : "") + alpha;
     Auto = true;
-    return $"baked {m.Pack.Id} (mode {(mode == "a" ? "a" : "b")}, own part {m.N}, under it {m.Native}, parts {PartNumbers.Describe(m)}, {stack?.Count ?? 0} modifiers, {ms:F1} ms{mips})";
+    return $"baked {m.Pack.Id} (mode {(mode == "a" ? "a" : "b")}, own part {m.N}, under it {m.Native}, parts {PartNumbers.Describe(m)}, {stack?.Count ?? 0} modifiers, {ms:F1} ms{mips}{space}{posNote})";
   }
 
   static readonly HashSet<string> MipsTold = new();

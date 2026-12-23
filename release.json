@@ -1,8 +1,8 @@
 {
   "_about": "Armoury groups of the public release (Dec 22 2026). Embedded in the DLL: the panel lists these groups first, in this order. package.ps1 ships only the packs whose panel group (part.json \"group\", else Panel.GroupOf's id rule) is listed in first_version. A developer's own groups and held-back packs go in release.local.json, which is not in this repo and not in release builds. packs_version: the release whose pieces this one ships; the Nexus zip carries it as parts/packs-version.txt (plain data: nothing reads it online). Set it to the new version whenever the shipped pieces change.",
-  "packs_version": "0.4.3",
+  "packs_version": "0.4.4",
   "hidden_about": "0.4.3 (Dec 22): these pieces show an empty space where the head should be; they come back once heads work. package.ps1 leaves them out of the zip; the panel (Panel.Hidden) doesn't list them and doesn't put them on where an earlier zip installed them. Their picks stay in picks.json. Take an id off the list to bring it back.",
-  "hidden": ["sm2-helmet-techmarine-hero", "sm2-helmet-assault", "zch-out001", "zch-coi001", "zch-coi002", "zch-coi003", "zch-coi005", "zch-coi006", "zch-coi007"],
+  "hidden": ["zch-out001", "zch-coi001", "zch-coi002", "zch-coi003", "zch-coi005", "zch-coi006", "zch-coi007"],
   "first_version": ["DoW4 Helmets", "DoW4 Pauldrons", "Back", "Arms", "Cockpit", "DoW4 Heads", "SM2 CHAPTER HELMETS", "SM2 HELMETS", "ZC helmets"],
   "packs_hold": {
     "DoW4 Helmets": "meshes and maps extracted from Dawn of War IV's files (no-hood: none, hide only; Helmet crest: our own model)",

@@ -28,6 +28,9 @@ internal sealed class Pick
   public int? N { get; set; }
   /// <summary>Mirrored left to right (Dec 19); null when not.</summary>
   public bool? Mirror { get; set; }
+  /// <summary>Dec 23: a head the Armoury put under this open helmet (its part.json "needs_head"); it comes off with the
+  /// helmet. Null for a piece the player picked (scheme codes carry a head as the player's own).</summary>
+  public string? Under { get; set; }
 
   internal bool Custom => Mount == Mounts.Custom && !string.IsNullOrEmpty(Bone);
 }
@@ -286,13 +289,70 @@ internal static class Picks
   internal static string[] Available()
   {
     var archetype = Archetype();
-    var own = !Directory.Exists(Pack.Root) ? Array.Empty<string>() : Directory.GetDirectories(Pack.Root)
-      .Where(d => File.Exists(Path.Combine(d, "part.json")))
-      .Select(Path.GetFileName)
-      .OfType<string>()
+    var own = Listed()
       .Where(id => !GameParts.Owns(id) && !Panel.Hidden.Contains(id) && Allowed(id, archetype) && (OnShow.ContainsKey(id) || Fits(id)));
     // Dec 20: the hero pauldrons read from the game's own models (GameParts) go with them.
     return own.Concat(GameParts.Listed(archetype)).OrderBy(x => x).ToArray();
+  }
+
+  /// <summary>
+  /// The parts folder's folders with a part.json (ids), read again only when something in the folder is added, removed
+  /// or renamed (a watcher on it) or on Rescan. Dec 22: with 735 packs (the SM2 study's) the listing took 30-40 ms
+  /// (735 File.Exists), and the panel listed again on every refresh: a group opened or closed cost one 115-120 ms
+  /// frame. Without a watcher (none could start) it lists every time, as before.
+  /// </summary>
+  internal static string[] Listed()
+  {
+    if (!_watchTried)
+    {
+      _watchTried = true;
+      Watch();
+    }
+    if (_listed == null || _listChanged || _watch == null)
+    {
+      _listChanged = false;
+      _listed = !Directory.Exists(Pack.Root) ? Array.Empty<string>() : Directory.GetDirectories(Pack.Root)
+        .Where(d => File.Exists(Path.Combine(d, "part.json")))
+        .Select(Path.GetFileName)
+        .OfType<string>()
+        .ToArray();
+    }
+    return _listed;
+  }
+
+  /// <summary>The next Listed reads the parts folder again (the bridge's load).</summary>
+  internal static void Rescan() => _listChanged = true;
+
+  static string[]? _listed;
+  static volatile bool _listChanged = true;
+  static bool _watchTried;
+  static FileSystemWatcher? _watch;
+
+  static void Watch()
+  {
+    if (!Directory.Exists(Pack.Root))
+    {
+      return;
+    }
+    try
+    {
+      var w = new FileSystemWatcher(Pack.Root)
+      {
+        IncludeSubdirectories = true,
+        NotifyFilter = NotifyFilters.DirectoryName | NotifyFilters.FileName,
+      };
+      // the watcher's thread only marks the list stale; the main thread reads the folder
+      w.Created += (_, _) => _listChanged = true;
+      w.Deleted += (_, _) => _listChanged = true;
+      w.Renamed += (_, _) => _listChanged = true;
+      w.Error += (_, _) => _listChanged = true;
+      w.EnableRaisingEvents = true;
+      _watch = w;
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogWarning("Armoury: parts folder not watched (listed on every refresh): " + e.Message);
+    }
   }
 
   /// <summary>Per piece, from its part.json: its default mount, the others, what it replaces, and whether it is skinned.</summary>
@@ -442,6 +502,8 @@ internal static class Picks
     FitCache.Remove(id);
     MetaCache.Remove(id);
     HeadCache.Remove(id);
+    Slots.Forget(id);
+    PanelGroups.Forget(id);
   }
 
   static (string[] Units, string[] NotUnits) Rules(string id)
@@ -453,7 +515,9 @@ internal static class Picks
       string[] List(string key) => root.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array
         ? v.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString() ?? "").Where(x => x != "").ToArray()
         : Array.Empty<string>();
-      RuleCache[id] = r = (List("units"), List("not_units"));
+      // Dec 23: "units_also" (other armies' unit types a piece goes on: the ZC Mandalorian helmets on Skitarii, droid
+      // heads on Necrons) is set by hand and kept over rebuilds (packlib KEEP), while the builders write "units".
+      RuleCache[id] = r = (List("units").Concat(List("units_also")).Distinct().ToArray(), List("not_units"));
     }
     return r;
   }
@@ -623,6 +687,8 @@ internal static class Picks
         }
       }
     }
+    // Dec 23: an open helmet saved before "needs_head" (or its head taken off in a code) gets its head now.
+    EnsureHeads();
     return true;
   }
 
@@ -645,6 +711,10 @@ internal static class Picks
         Put(pick);
         Pending.Remove(pick);
         any = true;
+        if (Slots.NeedsHead(pick.Pack) != null)
+        {
+          EnsureHeads();
+        }
       }
       catch (Exception e)
       {
@@ -725,49 +795,130 @@ internal static class Picks
       Mounts.Remove(m);
     }
     OnShow.Remove(packId);
+    // Dec 23: the head the Armoury put under an open helmet goes with it (a head the player picked stays).
+    foreach (var (head, _) in OnShow.Where(kv => kv.Value.Under == packId).ToList())
+    {
+      if (Find(head) is { } h)
+      {
+        Mounts.Remove(h);
+      }
+      OnShow.Remove(head);
+    }
+    Pending.RemoveAll(p => p.Under == packId);
     Save();
   }
+
+  /// <summary>What the last PutOn took off and why (the panel's note), "" none.</summary>
+  internal static string LastSwap = "";
 
   /// <summary>Puts a piece on at its default mount.</summary>
   internal static Mounted PutOn(string packId)
   {
-    // Dec 19 (Andreas: "you can turn on more than one helmet at a time... full helmets should not stack"; heads too):
-    // a piece that replaces the head takes off any other on show. Hoods and the crest replace nothing and stay.
-    if (Covers(packId))
-    {
-      foreach (var other in OnShow.Keys.Where(k => k != packId && Covers(k)).ToList())
-      {
-        TakeOff(other);
-      }
-      // 0.4.3: a kept pick of a held-back helmet (Panel.Hidden) gives way too, or both would come back on one head.
-      Kept.RemoveAll(k => k.Pack != packId && Covers(k.Pack));
-    }
-    // One hero pauldron a shoulder (Dec 20).
-    foreach (var other in OnShow.Keys.Where(k => k != packId && GameParts.SameSlot(k, packId)).ToList())
-    {
-      TakeOff(other);
-    }
-    var size = SizeOn(packId, Archetype());
     // Dec 22: on the first of its mounts that fits the unit when its default doesn't (FitMount).
     var mount = FitMount(packId) is { Length: > 0 } fit && Mounts.Known(fit) ? fit : Get(packId).Mount;
+    // Dec 19 (Andreas: "full helmets should not stack"), Dec 20 (one hero pauldron a shoulder), Dec 23 (Andreas: "the
+    // cuirasses, shoulders, etc. all stack instead of replacing each other"): a piece takes the place of the pieces on
+    // show it shares a place, a slot or a spot with (Slots).
+    var rivals = Slots.Rivals(packId, mount);
+    if (Slots.NeedsHead(packId) != null)
+    {
+      // a head the Armoury put under the last open helmet stays under this one
+      foreach (var pick in OnShow.Values.Where(p => p.Under != null && Slots.IsHead(p.Pack) && rivals.All(r => r.Id != p.Pack)))
+      {
+        pick.Under = packId;
+      }
+    }
+    var names = new List<string>();
+    foreach (var (other, why) in rivals)
+    {
+      if (!OnShow.ContainsKey(other))
+      {
+        continue;
+      }
+      names.Add($"{Meta(other).Name} ({why})");
+      TakeOff(other);
+    }
+    // 0.4.3: a kept pick of a held-back helmet (Panel.Hidden) gives way to a helmet put on, or both would come back on
+    // one head.
+    if (Covers(packId))
+    {
+      Kept.RemoveAll(k => k.Pack != packId && Covers(k.Pack));
+    }
+    LastSwap = names.Count > 0 ? "Took off " + string.Join(", ", names) + "." : "";
+    if (LastSwap != "")
+    {
+      Plugin.Logger.LogInfo($"Armoury: {packId} on: {LastSwap}");
+    }
+    var size = SizeOn(packId, Archetype());
     var m = Put(new Pick { Pack = packId, Mount = mount, Scale = size });
     Save();
+    if (Slots.NeedsHead(packId) != null)
+    {
+      EnsureHeads();
+    }
     return m;
   }
 
-  static readonly Dictionary<string, (bool Covers, Dictionary<string, float> SizeOn)> HeadCache = new();
+  /// <summary>
+  /// Dec 23 (Andreas: SM2's open helmets and the ZC masks show an empty space where SM2 wears them over a bare head):
+  /// each open helmet on show (part.json "needs_head") gets a head under it when no head is on show or waiting: its
+  /// "needs_head" head (default Slots.DefaultHead from the DoW4 Heads group), sized by its "head_size". A head the player
+  /// picks takes its place (Slots).
+  /// </summary>
+  static void EnsureHeads()
+  {
+    var archetype = Archetype();
+    foreach (var helmet in OnShow.Keys.Where(k => Slots.NeedsHead(k) != null).ToList())
+    {
+      if (OnShow.Keys.Any(k => k != helmet && Slots.IsHead(k)) || Pending.Any(p => Slots.IsHead(p.Pack)))
+      {
+        return;
+      }
+      var head = Slots.NeedsHead(helmet)!;
+      if (!Listed().Contains(head) || !Allowed(head, archetype) || !Fits(head))
+      {
+        if (Told.Add("no head|" + helmet + "|" + archetype))
+        {
+          Plugin.Logger.LogInfo($"Armoury: {helmet} wants the head {head} under it, which isn't installed or doesn't go on {archetype}");
+        }
+        continue;
+      }
+      var pick = new Pick { Pack = head, Mount = "", Scale = Slots.Of(helmet).HeadSize * SizeOn(head, archetype), Under = helmet };
+      try
+      {
+        if (!Ready(head))
+        {
+          Pending.Add(pick);
+        }
+        else
+        {
+          pick.Mount = Get(head).Mount;
+          Put(pick);
+        }
+      }
+      catch
+      {
+        Pending.Add(pick);
+      }
+      Save();
+      return;
+    }
+  }
 
-  static (bool Covers, Dictionary<string, float> SizeOn) HeadRules(string id)
+  static readonly Dictionary<string, (bool Covers, Dictionary<string, float> SizeOn, Dictionary<string, (float Size, Vector3 Move, Vector3 Turn)> FitOn)> HeadCache = new();
+
+  static (bool Covers, Dictionary<string, float> SizeOn, Dictionary<string, (float Size, Vector3 Move, Vector3 Turn)> FitOn) HeadRules(string id)
   {
     if (GameParts.Owns(id))
     {
       // built in (GameParts): no part.json, covers no head
-      return (false, new Dictionary<string, float>());
+      return (false, new Dictionary<string, float>(), new Dictionary<string, (float, Vector3, Vector3)>());
     }
     if (!HeadCache.TryGetValue(id, out var r))
     {
       var covers = false;
       var size = new Dictionary<string, float>();
+      var fit = new Dictionary<string, (float, Vector3, Vector3)>();
       try
       {
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Pack.Root, id, "part.json")));
@@ -785,15 +936,65 @@ internal static class Picks
             }
           }
         }
+        if (root.TryGetProperty("fit_on", out var fo) && fo.ValueKind == JsonValueKind.Object)
+        {
+          foreach (var kv in fo.EnumerateObject().Where(x => x.Value.ValueKind == JsonValueKind.Object))
+          {
+            var s = kv.Value.TryGetProperty("size", out var sv) && sv.ValueKind == JsonValueKind.Number ? (float)sv.GetDouble() : 1f;
+            fit[kv.Name] = (Math.Clamp(s, 0.3f, 3f), Vec3(kv.Value, "move"), Vec3(kv.Value, "turn"));
+          }
+        }
       }
       catch (Exception e)
       {
         Plugin.Logger.LogInfo($"Armoury: {id}: part.json: {e.Message}");
       }
-      HeadCache[id] = r = (covers, size);
+      HeadCache[id] = r = (covers, size, fit);
     }
     return r;
   }
+
+  /// <summary>
+  /// Dec 23 (cross-faction heads: ZC's Mandalorian helmets on Skitarii, droid heads on Skitarii and Necrons): part.json
+  /// "fit_on" (unit type id or prefix -> {"size", "move", "turn"}) for a skinned head made on a Space Marine. On those unit types
+  /// it rides the unit's own head joint (not placed over the chest joint: an AdMech or Necron neck is shorter or longer
+  /// than a Marine's), sized about that joint, turned ("turn": degrees x, y, z about that joint; Dec 23, the B1 head
+  /// pitched forward on the Necron Warrior) and moved (metres, the model's axes) so it sits on the unit's neck. The
+  /// longest key that matches wins ("adm_skimarshal" before "adm"). Null where none matches.
+  /// </summary>
+  internal static (float Size, Vector3 Move, Vector3 Turn)? FitOn(string id, string archetype)
+  {
+    if (archetype == "")
+    {
+      return null;
+    }
+    var best = "";
+    (float Size, Vector3 Move, Vector3 Turn)? found = null;
+    foreach (var kv in HeadRules(id).FitOn)
+    {
+      if ((archetype == kv.Key || archetype.StartsWith(kv.Key + "_", StringComparison.Ordinal)) && kv.Key.Length > best.Length)
+      {
+        best = kv.Key;
+        found = kv.Value;
+      }
+    }
+    return found;
+  }
+
+  /// <summary>A part.json [x, y, z] array (zero when missing).</summary>
+  static Vector3 Vec3(JsonElement e, string name)
+  {
+    if (!e.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Array || v.GetArrayLength() != 3)
+    {
+      return Vector3.zero;
+    }
+    var a = v.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number ? (float)x.GetDouble() : 0f).ToArray();
+    return new Vector3(a[0], a[1], a[2]);
+  }
+
+  /// <summary>Dev bridge "fitturn x y z" (degrees): replaces every fit_on "turn" until "fitturn off", to try a tilt
+  /// in game before it goes in part.json.</summary>
+  internal static Vector3? FitTurnOverride;
 
   /// <summary>The piece replaces the unit's head or helmet (a full helmet or a head): one at a time.</summary>
   internal static bool Covers(string id) => HeadRules(id).Covers;

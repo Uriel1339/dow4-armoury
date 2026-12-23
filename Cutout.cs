@@ -127,7 +127,11 @@ internal static class Cutout
     F("_Height_Depth", 0f);
     T("_Metallic", Texture2D.blackTexture);
     T("_Ambient_Occlusion", Texture2D.whiteTexture);
-    T("_Smoothness", Texture2D.whiteTexture);
+    // Dec 23 (Andreas: hair "won't paint in places", the white-top hair on Visser, Bennic, the Wookiee): matte. A white
+    // smoothness map meant 0.3 through the walkways' _Smoothness_Intensity, but the scaffolding template (the one loaded
+    // in the Painter now) has no intensity: smoothness 1, so cards facing up mirrored the bright sky. In game with black:
+    // the hair shows its own brown.
+    T("_Smoothness", Texture2D.blackTexture);
     F("_Smoothness_Intensity", 0.3f);
     F("_Smoothness_Offset", 0f);
     T("_Emission", Texture2D.blackTexture);
@@ -386,6 +390,40 @@ internal static class Cutout
       case "cards":
         // cards [pattern]: the cards' material
         return m.CutMat == null ? "no cards material; " + Note : Describe(m.CutMat, a.Length > 3 ? a[3] : "*");
+      case "cardfloat":
+      case "cardtex":
+      case "cardkw":
+      {
+        // Dec 23 (hair white-top probe): cardfloat name v | cardtex name black|white|grey|none | cardkw NAME on|off, on
+        // the cards' material
+        var cm = m.CutMat ?? throw new InvalidOperationException("no cards material; " + Note);
+        if (what == "cardfloat")
+        {
+          cm.SetFloat(a[3], float.Parse(a[4], System.Globalization.CultureInfo.InvariantCulture));
+          return $"cards {a[3]} = {cm.GetFloat(a[3])}";
+        }
+        if (what == "cardkw")
+        {
+          if (a[4] == "on")
+          {
+            cm.EnableKeyword(a[3]);
+          }
+          else
+          {
+            cm.DisableKeyword(a[3]);
+          }
+          return "cards keywords on: " + string.Join(" ", cm.shaderKeywords);
+        }
+        Texture? ct = a[4] switch
+        {
+          "black" => Texture2D.blackTexture,
+          "white" => Texture2D.whiteTexture,
+          "grey" => Texture2D.grayTexture,
+          _ => null,
+        };
+        cm.SetTexture(a[3], ct);
+        return $"cards {a[3]} = {ct?.name ?? "-"}";
+      }
       case "shader":
       {
         var name = string.Join(" ", a.Skip(3));

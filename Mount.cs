@@ -81,6 +81,8 @@ internal sealed class Mounted
   public ArmyPainterModelData? Data;
   public ArmyPainterModelBaker? Baker;
   public ModelRenderTexture? Rt;
+  /// <summary>The piece's position map for its bakes (BakeSpace.Begin; in Owned).</summary>
+  public RenderTexture? PosRt;
   public readonly List<Object> Owned = new();
   public bool Alive => Go != null && !Go.WasCollected;
   /// <summary>A clicked spot (0.4.0): Frame is then the surface's turn in the bone's axes and Surface the spot in it.</summary>
@@ -404,7 +406,10 @@ internal static class Mounts
     // hood carries its own pilot bindpose) and not on the unit types the piece names in place_on_not.
     var arche = Picks.Archetype();
     var anchor = spec.PlaceOn != "" ? Joint(spec.PlaceOn) : null;
-    if (anchor != null && (anchor.name.StartsWith("pilot_", StringComparison.Ordinal)
+    // Dec 23: a head made on a Marine, on another army's unit type its part.json "fit_on" names, rides the unit's head
+    // joint, sized and moved there (Picks.FitOn).
+    var fitOn = Picks.FitOn(pack.Id, arche);
+    if (anchor != null && (anchor.name.StartsWith("pilot_", StringComparison.Ordinal) || fitOn != null
       || spec.PlaceOnNot.Any(u => arche == u || arche.StartsWith(u + "_", StringComparison.Ordinal))))
     {
       anchor = null;
@@ -484,6 +489,21 @@ internal static class Mounts
       }
     }
     var fitted = anchor != null && spec.Match && spec.Fit != "" ? Fit(m, Joint, anchor, binds, rests, places) : "";
+    if (fitOn is { } fo && spec.Joints.Length > 0)
+    {
+      // Sized and turned about the source's first joint (the head joint it was made on) and moved, in the source
+      // model's axes.
+      Vector3 pivot = spec.Bind[0].inverse.GetColumn(3);
+      var turn = Picks.FitTurnOverride ?? fo.Turn;
+      var by = Matrix4x4.Translate(pivot + fo.Move) * Matrix4x4.Rotate(Quaternion.Euler(turn)) * Matrix4x4.Scale(Vector3.one * fo.Size)
+        * Matrix4x4.Translate(-pivot);
+      for (var i = 0; i < binds.Length; i++)
+      {
+        binds[i] *= by;
+      }
+      fitted += FormattableString.Invariant($", fitted for {arche} at {fo.Size:0.00} moved ({fo.Move.x:0.000}, {fo.Move.y:0.000}, {fo.Move.z:0.000})")
+        + (turn != Vector3.zero ? FormattableString.Invariant($" turned ({turn.x:0}, {turn.y:0}, {turn.z:0})") : "");
+    }
     var lod = pack.Lod0;
     var weights = new BoneWeight[lod.Vertices];
     var count = spec.Joints.Length;
@@ -551,7 +571,7 @@ internal static class Mounts
     }
     List.Add(m);
     return $"skinned {pack.Id} onto {count - missing.Count} of {count} {(crew != "" ? crew + " " : "")}bones of {model.name}"
-      + (anchor != null ? $", {placed} placed over {anchor.name}" + (spec.Match ? FormattableString.Invariant($", sized {span:0.00}") : "") + fitted : spec.PlaceOn != "" ? $", not placed over {spec.PlaceOn} here" : "")
+      + (anchor != null ? $", {placed} placed over {anchor.name}" + (spec.Match ? FormattableString.Invariant($", sized {span:0.00}") : "") + fitted : spec.PlaceOn != "" ? $", not placed over {spec.PlaceOn} here" : "") + (fitOn != null ? fitted : "")
       + (rode.Count > 0 ? $"; {string.Join(", ", rode)}" : "") + (missing.Count > 0 ? $"; missing (not drawn): {string.Join(", ", missing)}" : "") + hidden;
   }
 
@@ -1026,6 +1046,63 @@ internal static class Mounts
     return Math.Clamp((size.x / f.x + size.z / f.z) / 2f, 0.75f, 1.6f);
   }
 
+  /// <summary>Per material type (or its family, the name without its number): the types to use in its place, first
+  /// one the army has wins. Necrons have no painted metal, glass, skin or cloth (their warrior's head: bronze_2 36%,
+  /// metal_1 29%, metal_2 18%); Skitarii have no rubber, hair, eyes, teeth, flesh or misc.</summary>
+  static readonly Dictionary<string, string[]> StandIns = new()
+  {
+    ["painted_metal_1"] = new[] { "metal_1" },
+    ["painted_metal_2"] = new[] { "bronze_2", "metal_2" },
+    ["painted_metal_3"] = new[] { "metal_2" },
+    ["painted_metal_4"] = new[] { "metal_3" },
+    ["painted_metal_5"] = new[] { "bronze_1", "metal_4" },
+    ["painted_metal"] = new[] { "metal_1" },
+    ["glass"] = new[] { "glass_1", "energy_1", "crystal_1" },
+    ["eyes"] = new[] { "glass_1", "energy_1" },
+    ["crystal"] = new[] { "glass_1", "energy_1" },
+    ["energy"] = new[] { "glass_1", "crystal_1" },
+    ["rubber"] = new[] { "rubber_1", "cable_1", "leather_1", "gun_metal_1" },
+    ["cable"] = new[] { "rubber_1", "leather_1", "metal_1" },
+    ["leather"] = new[] { "leather_1", "rubber_1", "cable_1" },
+    ["cloth"] = new[] { "cloth_1", "leather_1", "cable_1" },
+    ["rope"] = new[] { "cloth_1", "leather_1", "cable_1" },
+    ["hair"] = new[] { "leather_2", "cloth_2", "cable_1" },
+    ["skin"] = new[] { "skin", "metal_1" },
+    ["flesh"] = new[] { "skin", "metal_1" },
+    ["teeth"] = new[] { "skin", "metal_1" },
+    ["wood"] = new[] { "leather_1", "cable_1" },
+    ["parchment"] = new[] { "cloth_1", "metal_1" },
+    ["wax"] = new[] { "cloth_1", "metal_1" },
+    ["bronze"] = new[] { "metal_2", "painted_metal_2" },
+    ["silver"] = new[] { "metal_1" },
+    ["gun_metal"] = new[] { "metal_3", "metal_1" },
+  };
+
+  /// <summary>The unit's own type for a piece's material type it doesn't have: the same family's first number
+  /// ("painted_metal_5" -> "painted_metal_1"), else StandIns; null when none of them is there either.</summary>
+  internal static string? StandIn(string name, string[] names)
+  {
+    var cut = name.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+    var family = cut.EndsWith('_') ? cut[..^1] : name;
+    if (family != name)
+    {
+      var same = names.FirstOrDefault(n => n == family + "_1") ?? names.FirstOrDefault(n => n.StartsWith(family + "_", StringComparison.Ordinal)
+        && n.Length > family.Length + 1 && n[(family.Length + 1)..].All(char.IsDigit));
+      if (same != null)
+      {
+        return same;
+      }
+    }
+    foreach (var key in new[] { name, family })
+    {
+      if (StandIns.TryGetValue(key, out var alts) && alts.FirstOrDefault(a => Array.IndexOf(names, a) >= 0) is { } a)
+      {
+        return a;
+      }
+    }
+    return null;
+  }
+
   /// <summary>The piece's object with its meshes and a copy of the body's material, not yet placed.</summary>
   static Mounted Create(Pack pack, Transform model, Transform bone, string mountName, string paintAs, string[] names)
   {
@@ -1033,6 +1110,17 @@ internal static class Mounts
     var remap = paintAs != "" ? Paints.Split(paintAs, Unpainted(pack)) : new Dictionary<string, string>();
     // Cloth the player left on "auto" takes a layer of the scheme (Andreas, Dec 16): PartNumbers.LinkCloth.
     PartNumbers.LinkCloth(m, remap);
+    // Dec 23: a material type the unit's army doesn't have (a droid head's painted metal on a Necron) takes the nearest
+    // one it has (StandIn) instead of the library's first. Only on armies without "misc" (Skitarii, Necrons): where the
+    // library has it, unknown names keep going to misc as before, so no piece made so far changes colour.
+    foreach (var mat in Array.IndexOf(names, "misc") < 0 ? pack.Materials : Array.Empty<string>())
+    {
+      var now = remap.TryGetValue(mat, out var to) ? to : mat;
+      if (now != "" && Array.IndexOf(names, now) < 0 && StandIn(now, names) is { } s)
+      {
+        remap[mat] = s;
+      }
+    }
     m.Remap = remap.Count > 0 ? remap : null;
     (m.RenderMesh, m.BakeMesh, m.TrianglesPerType) = pack.Meshes(names, m.Remap);
     m.Owned.Add(m.RenderMesh);
@@ -1878,6 +1966,32 @@ internal static class SceneHooks
     if (__state && !__instance._bakerDirty)
     {
       BakeAsked = true;
+    }
+  }
+
+  // Dec 23 round 3 (gradients on pieces): a bake draws its layers in RenderCallback, later than Bake() is called; a
+  // piece's position map is bound on that command buffer (BakeSpace.PosMap). It takes classes only (DoW4 Painter hooks
+  // it too).
+  static readonly HashSet<string> Told = new();
+
+  static void Once(string what)
+  {
+    if (Told.Add(what))
+    {
+      Plugin.Logger.LogWarning("Armoury: " + what);
+    }
+  }
+
+  [HarmonyPrefix, HarmonyPatch(typeof(ArmyPainterModelBaker), nameof(ArmyPainterModelBaker.RenderCallback))]
+  static void PieceBakeDrawing(ArmyPainterModelBaker __instance, UnityEngine.Rendering.CommandBuffer cmd)
+  {
+    try
+    {
+      BakeSpace.OnRenderCallback(__instance, cmd);
+    }
+    catch (Exception e)
+    {
+      Once("RenderCallback hook: " + e.Message);
     }
   }
 }

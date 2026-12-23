@@ -79,8 +79,16 @@ internal static class Panel
   static GameObject? _studio;
   static TextMeshProUGUI? _foldLabel;
   static TextMeshProUGUI? _title;
-  /// <summary>The piece group open in the panel ("" none).</summary>
-  static string _openGroup = "";
+  /// <summary>The piece group open in the panel and below it the open sub-groups (Dec 23, PanelGroups); empty: none.</summary>
+  static readonly List<string> OpenPath = new();
+  /// <summary>Dec 23 (Andreas: a search box as the panel's first line): the box, its row, the query the rows show and
+  /// when the text typed last is taken (a short wait while typing).</summary>
+  static TMP_InputField? _search;
+  static RectTransform? _searchRow;
+  static string _query = "";
+  static float _searchAt;
+  /// <summary>Search results shown at most (the rest: type more).</summary>
+  const int MaxFound = 60;
   static float _next;
   static float _nextStudioLook;
 
@@ -107,6 +115,7 @@ internal static class Panel
   internal static void Tick()
   {
     PanelDrag.Tick();
+    SearchTick();
     if (_dirty && _root != null && !_root.WasCollected && _root.activeSelf && Plugin.Cfg.Enabled.Value && SceneHooks.PainterOpen)
     {
       Fill();
@@ -156,6 +165,80 @@ internal static class Panel
     {
       _root.SetActive(false);
     }
+  }
+
+  /// <summary>The search box has the keyboard.</summary>
+  internal static bool Typing => _search != null && !_search.WasCollected && _search.isFocused && Shown;
+
+  /// <summary>Every frame: the text typed is taken a moment after the last key (the rows are made again then), and while
+  /// the box has the keyboard the game's keyboard is off (TypeGuard).</summary>
+  static void SearchTick()
+  {
+    TypeGuard.Tick(Typing);
+    if (_search == null || _search.WasCollected)
+    {
+      return;
+    }
+    var text = (_search.text ?? "").Trim();
+    if (text == _query)
+    {
+      _searchAt = 0;
+      return;
+    }
+    if (_searchAt == 0)
+    {
+      _searchAt = Time.unscaledTime + 0.3f;
+    }
+    if (Time.unscaledTime >= _searchAt)
+    {
+      _searchAt = 0;
+      SetQuery(text);
+    }
+  }
+
+  static void SetQuery(string text)
+  {
+    _query = text;
+    _dirty = true;
+    if (_scroll != null && !_scroll.WasCollected)
+    {
+      _scroll.verticalNormalizedPosition = 1f;
+    }
+  }
+
+  /// <summary>Dev bridge "search &lt;text&gt;": types the text into the box ("search" alone clears it).</summary>
+  internal static string Search(string text)
+  {
+    if (_search == null || _search.WasCollected)
+    {
+      return "panel not built";
+    }
+    _search.text = text;
+    SetQuery(text.Trim());
+    Fill();
+    return Describe();
+  }
+
+  /// <summary>Dev bridge "searchfocus on|off": the box takes or lets go of the keyboard (as a click in it or elsewhere
+  /// does), to check TypeGuard; with no word, whether the box has it and the game's keyboard is on.</summary>
+  internal static string SearchFocus(string how)
+  {
+    if (_search == null || _search.WasCollected)
+    {
+      return "panel not built";
+    }
+    if (how == "on")
+    {
+      UnityEngine.EventSystems.EventSystem.current?.SetSelectedGameObject(_search.gameObject);
+      _search.ActivateInputField();
+    }
+    else if (how == "off")
+    {
+      _search.DeactivateInputField(false);
+      UnityEngine.EventSystems.EventSystem.current?.SetSelectedGameObject(null);
+    }
+    var kb = UnityEngine.InputSystem.Keyboard.current;
+    return $"box focused {_search.isFocused}, typing {Typing}, guard off {TypeGuard.Off}, game keyboard {(kb == null ? "none" : kb.enabled ? "on" : "off")}";
   }
 
   /// <summary>DoW4 Painter's Studio panel is hidden (the scheme list or a pop-up is open): ours too.</summary>
@@ -224,6 +307,21 @@ internal static class Panel
     }, 96, true, "Fold");
     PanelDrag.Grip(head, _panel);
 
+    // Dec 23 (Andreas: "search box as the panel's first line"): pieces of every group by name; outside the scrolled rows
+    // (made again on each change) so it keeps the keyboard while the list changes under it.
+    _searchRow = Row(_panel, 30);
+    _search = Field(_searchRow, "Search pieces...", 40);
+    var (_, clear) = Btn(_searchRow, "Clear", () =>
+    {
+      if (_search != null && !_search.WasCollected)
+      {
+        _search.text = "";
+      }
+      SetQuery("");
+      Fill();
+    }, 64, true, "Search clear");
+    clear.color = Muted;
+
     // Dec 20 (Andreas: "armoury needs a scrollbar, when certain things are on the menu gets to long and you can't move
     // up/down. same issue we had with the studio"): the rows scroll inside a masked viewport with a scrollbar, as tall
     // as they are but no higher than the screen's top (FitScroll), the way DoW4 Painter's Studio panel does it.
@@ -281,7 +379,8 @@ internal static class Panel
       return;
     }
     var bottom = _panel != null && !_panel.WasCollected ? _panel.anchoredPosition.y : Plugin.Cfg.PanelBottom.Value;
-    var max = 1080f - bottom - TopMargin - 26 - 6 - 16;
+    // header, the search row (Dec 23), the spacing between them and the panel's padding
+    var max = 1080f - bottom - TopMargin - 26 - 30 - 6 - 6 - 16;
     var h = Mathf.Clamp(_body.rect.height, 20, Mathf.Max(120, max));
     var l = Layout(_scrollRow.gameObject);
     if (Mathf.Abs(l.preferredHeight - h) > 0.5f)
@@ -317,6 +416,10 @@ internal static class Panel
     {
       _scrollRow.gameObject.SetActive(_open);
     }
+    if (_searchRow != null && !_searchRow.WasCollected)
+    {
+      _searchRow.gameObject.SetActive(_open);
+    }
     if (_foldLabel != null && !_foldLabel.WasCollected)
     {
       _foldLabel.text = _open ? "Minimise" : "Open";
@@ -344,58 +447,46 @@ internal static class Panel
     if (ids.Length == 0)
     {
       // Dec 22: pieces only on the units they fit (Picks.Fits): a Drop Pod has no bone any piece goes on.
-      var any = Directory.Exists(Pack.Root) && Directory.GetDirectories(Pack.Root).Any(d => File.Exists(Path.Combine(d, "part.json")));
+      var any = Picks.Listed().Length > 0;
       Wrap(_body, any ? "No piece fits this unit." : "No pieces yet: they go in BepInEx/plugins/DoW4.Armoury/parts.", Muted);
       return;
     }
-    // Dec 16 (Andreas: "it runs way too long ... emblems should likely be accordions that open/close"): the pieces in
-    // groups, one group open at a time, two pieces a row, named without the group's word.
-    foreach (var group in Groups(ids))
+    if (_query != "")
     {
-      var open = group.Key == _openGroup;
-      var onCount = group.Count(id => Picks.OnShow.ContainsKey(id));
-      var head = Row(_body, 28);
-      var (_, gl) = Btn(head, (open ? "–  " : "+  ") + Heading(group.Key), () =>
+      Found(ids);
+    }
+    else
+    {
+      // Dec 16 (Andreas: "it runs way too long ... emblems should likely be accordions that open/close"): the pieces in
+      // groups, one group open at a time, two pieces a row, named without the group's word. Dec 23: a long group opens
+      // into sub-groups (PanelGroups), one open at a time.
+      foreach (var group in Groups(ids))
       {
-        _openGroup = _openGroup == group.Key ? "" : group.Key;
-        Fill();
-      }, 0, false, "Group " + group.Key);
-      gl.alignment = TextAlignmentOptions.MidlineLeft;
-      gl.color = open ? Gold : TextColor;
-      var count = Label(head, onCount > 0 ? $"{onCount} on" : $"{group.Count()}", 13, onCount > 0 ? Gold : Muted);
-      count.alignment = TextAlignmentOptions.MidlineRight;
-      Width(count.gameObject, 44);
-      if (!open)
-      {
-        continue;
-      }
-      var list = group.ToArray();
-      for (var i = 0; i < list.Length; i += 2)
-      {
-        var row = Row(_body, 28);
-        Spacer(row, 12);
-        for (var j = i; j < i + 2; j++)
+        var open = OpenPath.Count > 0 && OpenPath[0] == group.Key;
+        GroupRow("Group " + group.Key, Heading(group.Key), group.ToArray(), open, 0, () =>
         {
-          if (j >= list.Length)
+          var was = open;
+          OpenPath.Clear();
+          if (!was)
           {
-            Spacer(row);
-            continue;
+            OpenPath.Add(group.Key);
           }
-          var id = list[j];
-          var on = Picks.OnShow.ContainsKey(id);
-          var (img, label) = Btn(row, ShortName(SafeName(id)) + (id == _selected && on ? " (picked)" : ""), () => Toggle(id), 0, true, "Piece " + id);
-          // a hero pauldron not read yet: greyed (GameParts.Note says which hero to show)
-          label.color = on ? Gold : GameParts.Owns(id) && !GameParts.Captured(id) ? Muted : TextColor;
-          if (on)
-          {
-            img.color = PickedColor;
-          }
+          Fill();
+        });
+        if (!open)
+        {
+          continue;
+        }
+        Tree(group.Key, group.ToArray(), 1);
+        if (group.Key == GameParts.Group)
+        {
+          Wrap(_body, GameParts.Note(), Muted);
         }
       }
-      if (group.Key == GameParts.Group)
-      {
-        Wrap(_body, GameParts.Note(), Muted);
-      }
+    }
+    if (Picks.LastSwap != "")
+    {
+      Wrap(_body, Picks.LastSwap, Gold);
     }
     if (Picks.OnShow.Count > 0 && Travel(Picks.SchemeId()) is { } travel)
     {
@@ -512,6 +603,151 @@ internal static class Panel
     }
   }
 
+  /// <summary>A group's or sub-group's row: + / - and its name, and how many pieces it has (or how many are on).</summary>
+  static void GroupRow(string name, string label, string[] ids, bool open, int level, Action click)
+  {
+    var onCount = ids.Count(id => Picks.OnShow.ContainsKey(id));
+    var head = Row(_body!, level > 0 ? 26 : 28);
+    if (level > 0)
+    {
+      Spacer(head, 12 * level);
+    }
+    var (img, gl) = Btn(head, (open ? "–  " : "+  ") + label, click, 0, level == 0, name);
+    gl.alignment = TextAlignmentOptions.MidlineLeft;
+    gl.color = open ? Gold : TextColor;
+    if (level > 0)
+    {
+      gl.fontStyle = FontStyles.Normal;
+      gl.fontSize = 13;
+      img.color = new Color(0.09f, 0.09f, 0.1f, 1f);
+    }
+    var count = Label(head, onCount > 0 ? $"{onCount} on" : $"{ids.Length}", 13, onCount > 0 ? Gold : Muted);
+    count.alignment = TextAlignmentOptions.MidlineRight;
+    Width(count.gameObject, 44);
+  }
+
+  /// <summary>A group's (or sub-group's) pieces: sub-groups when it is long (PanelGroups.Split), else two pieces a row.</summary>
+  static void Tree(string group, string[] list, int level)
+  {
+    if (PanelGroups.Split(group, list, level, id => ShortName(SafeName(id))) is { } subs)
+    {
+      foreach (var (key, ids) in subs)
+      {
+        var open = OpenPath.Count > level && OpenPath[level] == key;
+        var path = OpenPath.Take(level).Append(key).ToArray();
+        GroupRow("Sub " + string.Join("/", path), key, ids, open, level, () =>
+        {
+          var was = open;
+          while (OpenPath.Count > level)
+          {
+            OpenPath.RemoveAt(OpenPath.Count - 1);
+          }
+          if (!was)
+          {
+            OpenPath.Add(key);
+          }
+          Fill();
+        });
+        if (open)
+        {
+          Tree(group, ids, level + 1);
+        }
+      }
+      return;
+    }
+    PieceRows(list, 12 * level);
+  }
+
+  /// <summary>Pieces two to a row, indented.</summary>
+  static void PieceRows(string[] list, float indent)
+  {
+    for (var i = 0; i < list.Length; i += 2)
+    {
+      var row = Row(_body!, 28);
+      Spacer(row, indent);
+      for (var j = i; j < i + 2; j++)
+      {
+        if (j >= list.Length)
+        {
+          Spacer(row);
+          continue;
+        }
+        var id = list[j];
+        var on = Picks.OnShow.ContainsKey(id);
+        var (img, label) = Btn(row, ShortName(SafeName(id)) + (id == _selected && on ? " (picked)" : ""), () => Toggle(id), 0, true, "Piece " + id);
+        // a hero pauldron not read yet: greyed (GameParts.Note says which hero to show)
+        label.color = on ? Gold : GameParts.Owns(id) && !GameParts.Captured(id) ? Muted : TextColor;
+        if (on)
+        {
+          img.color = PickedColor;
+        }
+      }
+    }
+  }
+
+  /// <summary>The search's results: the pieces whose name, group, sub-group or id has every word typed, under their
+  /// group's (and sub-group's) name, at most MaxFound.</summary>
+  static void Found(string[] ids)
+  {
+    var words = PanelGroups.Words(_query);
+    var hits = ids.Where(id => PanelGroups.Matches(words, id, SafeName(id), GroupOf(id))).ToArray();
+    if (hits.Length == 0)
+    {
+      Wrap(_body!, $"No piece found for \"{_query}\".", Muted);
+      return;
+    }
+    Wrap(_body!, hits.Length > MaxFound ? $"{hits.Length} pieces found; the first {MaxFound} show. Type more to narrow it." : $"{hits.Length} found:", Muted);
+    var shown = 0;
+    foreach (var group in Groups(hits))
+    {
+      foreach (var sub in group.GroupBy(id => string.Join(" / ", PanelGroups.PathOf(group.Key, id))).OrderBy(g => g.Key, StringComparer.Ordinal))
+      {
+        if (shown >= MaxFound)
+        {
+          return;
+        }
+        var list = sub.Take(MaxFound - shown).ToArray();
+        shown += list.Length;
+        var t = Label(Row(_body!, 20), Heading(group.Key) + (sub.Key != "" ? " / " + sub.Key : ""), 12, Gold);
+        t.fontStyle = FontStyles.UpperCase;
+        PieceRows(list, 12);
+      }
+    }
+  }
+
+  /// <summary>A text box (as DoW4 Painter's Ui.Field), made while inactive so it never runs without its parts.</summary>
+  static TMP_InputField Field(RectTransform parent, string placeholder, int limit)
+  {
+    var go = new GameObject("Armoury Search");
+    go.SetActive(false);
+    go.transform.SetParent(parent, false);
+    var box = Add<RectTransform>(go);
+    var bg = Add<Image>(go);
+    bg.color = new Color(0.08f, 0.08f, 0.09f, 1f);
+    Frame(go, LineColor);
+    var area = Node("Text Area", box);
+    area.anchorMin = Vector2.zero;
+    area.anchorMax = Vector2.one;
+    area.offsetMin = new Vector2(8, 1);
+    area.offsetMax = new Vector2(-8, -1);
+    Add<RectMask2D>(area.gameObject);
+    var hint = Label(area, placeholder, 13, Muted);
+    hint.fontStyle = FontStyles.Italic;
+    Stretch(hint.rectTransform);
+    var text = Label(area, "", 14, TextColor);
+    text.overflowMode = TextOverflowModes.Overflow;
+    Stretch(text.rectTransform);
+    var input = Add<TMP_InputField>(go);
+    input.textViewport = area;
+    input.textComponent = text;
+    input.placeholder = hint;
+    input.targetGraphic = bg;
+    input.characterLimit = limit;
+    Flex(go);
+    go.SetActive(true);
+    return input;
+  }
+
   static bool? _freehand;
 
   /// <summary>DoW4 Painter's Freehand is loaded (it asks PieceParts.Selected).</summary>
@@ -569,6 +805,8 @@ internal static class Panel
 
   static void Toggle(string id, bool remove = false)
   {
+    // the note of what the last piece took off stays until the next click
+    Picks.LastSwap = "";
     if (GameParts.Owns(id) && !GameParts.Captured(id) && !Picks.OnShow.ContainsKey(id))
     {
       // not read yet: the group's note says which hero to show
@@ -796,7 +1034,8 @@ internal static class Panel
       names.Add(c.Cast<Button>().gameObject.name.Replace("Armoury ", ""));
     }
     var picked = Picked;
-    return $"panel {(_root.activeSelf ? "shown" : "hidden")}, key {Picks.Key}, on show [{string.Join(", ", Picks.OnShow.Keys)}], picked {_selected}"
+    return $"panel {(_root.activeSelf ? "shown" : "hidden")}, key {Picks.Key}, on show [{string.Join(", ", Picks.OnShow.Select(kv => kv.Key + (kv.Value.Under != null ? " (under " + kv.Value.Under + ")" : "")))}], picked {_selected}"
+      + $", open [{string.Join(" / ", OpenPath)}], search '{_query}'" + (Picks.LastSwap != "" ? $", last swap: {Picks.LastSwap}" : "")
       + (picked != null ? $" ({picked.MountName} on {picked.Bone.name})" : "") + $", placing {Attach.Placing}; buttons: {string.Join(" | ", names)}";
   }
 
