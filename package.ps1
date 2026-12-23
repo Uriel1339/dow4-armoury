@@ -1,16 +1,18 @@
 # Builds the DoW4 Armoury release: dist\DoW4-Armoury-<version>.zip for Nexus Mods (BepInEx\plugins\DoW4.Armoury\... with
-# the pieces, and the updater in BepInEx\patchers\DoW4.Armoury\), dist\DoW4-Armoury-code-<version>.zip for GitHub (the
-# plugin DLL and the updater only: GitHub never gets pieces), their SHA-256 (<zip>.sha256), dist\packs-<version>.txt (the
-# packs in it, by group) and dist\release-notes.md for the GitHub release and Nexus.
+# the pieces), dist\DoW4-Armoury-code-<version>.zip for GitHub (the plugin DLL only: GitHub never gets pieces), their
+# SHA-256 (<zip>.sha256), dist\packs-<version>.txt (the packs in it, by group) and dist\release-notes.md for the GitHub
+# release and Nexus.
 #
-# 0.4.2: the updater (Updater\, a preloader patcher) installs the code zip of a newer GitHub release. The pieces come from
-# Nexus Mods only: release.json "packs_version" names the release whose pieces this one ships; the notes carry it as
-# "Packs: x.y.z" and the Nexus zip as parts\packs-version.txt, and the Armoury panel says when there are newer pieces.
-# Change packs_version to this version whenever the shipped pieces change (checked against dist\DoW4-Armoury-<packs>.zip).
+# 0.4.3: no auto-updater (Nexus Mods allows no files that connect to the internet unless the mod needs them). Installs of
+# 0.4.2 still have one: it fetches the next GitHub release's code zip once through the notes' SHA-256 line, then the
+# plugin retires it (RetireUpdater.cs). Keep that line and the code zip. release.json "packs_version" names the release
+# whose pieces this one ships (plain data: the Nexus zip carries it as parts\packs-version.txt); change it to this
+# version whenever the shipped pieces change (checked against dist\DoW4-Armoury-<packs>.zip).
 #
 # Only the packs of release.json's "first_version" groups go in, sorted by the rule the plugin uses (part.json "group",
-# else Panel.GroupOf's id rule). "dev_only" groups and the "removed_dec22" packs (release.local.json, the developer's
-# own file, not in the public repo) never go in, and the release DLL doesn't embed that file.
+# else Panel.GroupOf's id rule). release.json "hidden" packs (held back, 0.4.3; the panel hides them where they are
+# installed), "dev_only" groups and the "removed_dec22" packs (release.local.json, the developer's own file, not in the
+# public repo) never go in, and the release DLL doesn't embed release.local.json.
 # The build needs the BepInEx interop assemblies of an installed game, so releases are built on a PC, not in CI.
 #
 #   .\package.ps1                     version from Armoury.csproj (Plugin.cs must say the same), packs from the game
@@ -36,13 +38,6 @@ $pluginCs = Get-Content (Join-Path $root "Plugin.cs") -Raw
 $m = [regex]::Match($pluginCs, 'const string Version = "([^"]+)"')
 if (-not $m.Success) { throw "no Version constant in Plugin.cs" }
 if ($m.Groups[1].Value -ne $version) { throw "Plugin.cs says $($m.Groups[1].Value), Armoury.csproj says $version" }
-# The updater carries the same version: BepInEx logs its attribute.
-$updaterProj = Join-Path $root "Updater\Armoury.Updater.csproj"
-$updaterVersion = ([xml](Get-Content $updaterProj -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
-$updaterAttr = [regex]::Match((Get-Content (Join-Path $root "Updater\Updater.cs") -Raw), 'PatcherPluginInfo\([^)]*"([0-9.]+)"\)')
-if ($updaterVersion -ne $version -or $updaterAttr.Groups[1].Value -ne $version) {
-  throw "the updater says $updaterVersion / $($updaterAttr.Groups[1].Value), Armoury.csproj says $version"
-}
 
 # The public build: the dev bridge stays off unless a player turns it on by hand, and no dev files ship.
 if ($pluginCs -notmatch 'c\.Bind\("Dev", "Bridge", false,') { throw "Plugin.cs: the dev bridge must default to off ([Dev] Bridge = false)" }
@@ -53,6 +48,7 @@ $local = if (Test-Path $localPath) { Get-Content $localPath -Raw | ConvertFrom-J
 $first = @($release.first_version)
 $devOnly = @(@($release.dev_only) + @($local.dev_only) | Where-Object { $_ })
 $removed = @(@($release.removed_dec22) + @($local.removed_dec22) | Where-Object { $_ })
+$hidden = @(@($release.hidden) | Where-Object { $_ })
 if ($first.Count -eq 0) { throw "release.json lists no first_version groups" }
 $packsVersion = [string]$release.packs_version
 if ($packsVersion -notmatch '^\d+\.\d+\.\d+$') { throw "release.json has no packs_version (x.y.z)" }
@@ -87,6 +83,7 @@ foreach ($dir in Get-ChildItem $Parts -Directory | Sort-Object Name) {
   $json = Get-Content $pj -Raw | ConvertFrom-Json
   $group = Get-GroupOf $id $json
   if ($removed -contains $id) { $left[$group] += 1; continue }
+  if ($hidden -contains $id) { $left["hidden"] += 1; continue }
   if ($first -notcontains $group) { $left[$group] += 1; continue }
   if ($json.id -and $json.id -ne $id) { Write-Warning "$id`: part.json id is $($json.id); the panel uses the folder name" }
   $files = @(Get-ChildItem $dir.FullName -File | Where-Object { $_.Name -match $packFile } | Sort-Object Name)
@@ -116,10 +113,9 @@ if ($ListOnly) {
 New-Item -ItemType Directory -Force $dist | Out-Null
 Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
 $base = "BepInEx/plugins/DoW4.Armoury"
-$patcherBase = "BepInEx/patchers/DoW4.Armoury"
 
-# Pieces unchanged since packs_version: the same files as that release's zip, when it is here. Players whose pieces
-# are older than packs_version see the panel's new-pieces line; a change without a new packs_version would go unseen.
+# Pieces unchanged since packs_version: the same files as that release's zip, when it is here (a change without a new
+# packs_version would leave parts\packs-version.txt wrong).
 if ($packsVersion -ne $version) {
   $prevZip = Join-Path $dist "DoW4-Armoury-$packsVersion.zip"
   if (-not (Test-Path $prevZip)) {
@@ -153,31 +149,21 @@ $build = Join-Path $dist "build"
 Remove-Item $build -Recurse -Force -ErrorAction SilentlyContinue
 # Release build into dist\build (bin\Release and the game's plugin folder stay as they are). No debug information: the
 # DLL then carries no path of this PC (a PDB path names the user folder).
-dotnet build $proj -c Release -p:SkipCopyToGame=true -p:PublicBuild=true -p:GameDir="$GameDir" -p:DebugType=none -p:DebugSymbols=false `
+dotnet build $proj -c Release -p:SkipCopyToGame=true -p:PublicBuild=true -p:GameDir="$GameDir" -p:DebugType=none -p:DebugSymbols=false --no-incremental `
   -p:OutDir="$build\bin/" -p:IntermediateOutputPath="$build\obj/" | Out-Host
 if ($LASTEXITCODE -ne 0) { throw "build failed" }
 $dll = Join-Path $build "bin\DoW4.Armoury.dll"
 if (-not (Test-Path $dll)) { throw "no DLL at $dll" }
 
-# The updater (same build options). A release build has GitHub's address built in as one constant; only the tests' build
-# (UPDATER_TEST) can change it.
-dotnet build $updaterProj -c Release -p:SkipCopyToGame=true -p:GameDir="$GameDir" -p:DebugType=none -p:DebugSymbols=false `
-  -p:OutDir="$build\updater/" | Out-Host
-if ($LASTEXITCODE -ne 0) { throw "updater build failed" }
-$updaterDll = Join-Path $build "updater\DoW4.Armoury.Updater.dll"
-if (-not (Test-Path $updaterDll)) { throw "no updater DLL at $updaterDll" }
-
-# Nothing of this PC in the DLLs: user folders, the Windows user name (ASCII or UTF-16, at odd or even offsets).
+# Nothing of this PC in the DLL: user folders, the Windows user name (ASCII or UTF-16, at odd or even offsets). And no
+# update check: no GitHub address, no Nexus Mods page to open (0.4.3: nothing connects to the internet).
 $userName = $env:USERNAME
-foreach ($file in @($dll, $updaterDll)) {
+foreach ($file in @($dll)) {
   $bytes = [IO.File]::ReadAllBytes($file)
   $ascii = [Text.Encoding]::ASCII.GetString($bytes)
   $utf16 = [Text.Encoding]::Unicode.GetString($bytes) + [Text.Encoding]::Unicode.GetString($bytes, 1, $bytes.Length - 1)
-  foreach ($s in @("\Users\", "/Users/", "OneDrive", "dow4-mods", $userName)) {
+  foreach ($s in @("\Users\", "/Users/", "OneDrive", "dow4-mods", $userName, ($userName -split ' ')[0], "api.github.com", "releases/latest", "nexusmods.com")) {
     if ($s -and ($ascii.Contains($s) -or $utf16.Contains($s))) { throw "$(Split-Path $file -Leaf) contains '$s'" }
-  }
-  if ($file -eq $updaterDll -and -not $utf16.Contains("https://api.github.com/repos/Uriel1339/dow4-armoury/releases/latest")) {
-    throw "the updater DLL has no fixed GitHub address (built with UPDATER_TEST?)"
   }
 }
 $bytes = [IO.File]::ReadAllBytes($dll)
@@ -215,7 +201,6 @@ try {
   & $add $dll "$base/DoW4.Armoury.dll"
   & $add $readmePath "$base/README.txt"
   & $add $creditsPath "$base/CREDITS.txt"
-  & $add $updaterDll "$patcherBase/DoW4.Armoury.Updater.dll"
   & $add $packsPath "$base/parts/packs-version.txt"
   foreach ($p in $ship) {
     foreach ($f in $p.Files) { & $add $f.FullName "$base/parts/$($p.Id)/$($f.Name)" }
@@ -225,22 +210,28 @@ finally {
   $archive.Dispose()
 }
 
-# The code zip for the GitHub release (the updater installs it): the plugin DLL and the updater, nothing else.
+# The code zip for the GitHub release: the plugin DLL, nothing else (installs of 0.4.2 fetch it once with their old updater).
 $codeZip = Join-Path $dist "DoW4-Armoury-code-$version.zip"
 Remove-Item $codeZip -Force -ErrorAction SilentlyContinue
 $archive = [IO.Compression.ZipFile]::Open($codeZip, [IO.Compression.ZipArchiveMode]::Create)
 try {
   & $add $dll "$base/DoW4.Armoury.dll"
-  & $add $updaterDll "$patcherBase/DoW4.Armoury.Updater.dll"
 }
 finally {
   $archive.Dispose()
 }
 $check = [IO.Compression.ZipFile]::OpenRead($codeZip)
 try { $codeEntries = @($check.Entries | ForEach-Object FullName) } finally { $check.Dispose() }
-if (($codeEntries | Sort-Object) -join "|" -ne "$patcherBase/DoW4.Armoury.Updater.dll|$base/DoW4.Armoury.dll") {
-  throw "the code zip holds more than the two DLLs: $($codeEntries -join ', ')"
+if (($codeEntries | Sort-Object) -join "|" -ne "$base/DoW4.Armoury.dll") {
+  throw "the code zip holds more than the DLL: $($codeEntries -join ', ')"
 }
+# The Nexus zip: the plugin's folder only (no patchers: no updater), and no held-back pack.
+$check = [IO.Compression.ZipFile]::OpenRead($zip)
+try { $zipEntries = @($check.Entries | ForEach-Object FullName) } finally { $check.Dispose() }
+$outside = @($zipEntries | Where-Object { -not $_.StartsWith("$base/") })
+if ($outside.Count -gt 0) { throw "the zip holds files outside ${base}: $($outside -join ', ')" }
+$held = @($zipEntries | Where-Object { $_ -match "^$([regex]::Escape($base))/parts/([^/]+)/" -and $hidden -contains $Matches[1] })
+if ($held.Count -gt 0) { throw "the zip holds hidden packs: $($held[0])" }
 
 $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
 $dllHash = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLower()
@@ -249,7 +240,6 @@ Set-Content (Join-Path $dist "$zipName.sha256") "$zipHash  $zipName"
 $codeHash = (Get-FileHash $codeZip -Algorithm SHA256).Hash.ToLower()
 $codeName = Split-Path $codeZip -Leaf
 Set-Content (Join-Path $dist "$codeName.sha256") "$codeHash  $codeName"
-$updaterHash = (Get-FileHash $updaterDll -Algorithm SHA256).Hash.ToLower()
 Set-Content (Join-Path $dist "packs-$version.txt") (@("DoW4 Armoury ${version}: $summary", "") + $lines)
 
 $body = ""
@@ -265,34 +255,25 @@ $groupList
 
 **Requirements:** the [BepInEx Pack for Dawn of War IV](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/2). [DoW4 Painter](https://dow4painter.com/in-game/) is optional: with it, the pieces travel with your scheme codes.
 
-**Download:** the mod with its pieces is on [Nexus Mods](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/121). ``$codeName`` on GitHub holds the code only, for the auto-updater.
+**Download:** the mod with its pieces is on [Nexus Mods](https://www.nexusmods.com/warhammer40000dawnofwariv/mods/121). ``$codeName`` on GitHub holds the code only (no pieces).
 
 **Install:** extract the Nexus Mods zip into the folder that contains ``DawnOfWar4.exe``. Updating: extract over the old version (your picks stay in ``BepInEx\config\DoW4.Armoury``).
 
-**Auto-update (0.4.2 and later):** before the game starts, the mod checks GitHub at most every 6 hours and installs newer code, checked against the SHA-256 below. It only replaces ``DoW4.Armoury.dll`` in ``BepInEx\plugins\DoW4.Armoury`` and the updater in ``BepInEx\patchers\DoW4.Armoury``; your pieces, picks and settings stay. New pieces come from Nexus Mods: the Armoury panel says when there are some. To turn it off, set ``AutoUpdate = false`` in ``BepInEx\config\com.dow4painter.armoury.updater.cfg``.
-
-Packs: $packsVersion (the pieces this version goes with, in the Nexus Mods download)
+**Updates:** from Nexus Mods, by hand. $version has no auto-updater: at its first start it switches off and deletes the one 0.4.2 came with (``BepInEx\patchers\DoW4.Armoury``). Pieces in this download: pack set $packsVersion (``parts\packs-version.txt``).
 
 **SHA-256**
 - ``$zipName``: ``$zipHash``
 - ``$codeName``: ``$codeHash``
 - ``BepInEx/plugins/DoW4.Armoury/DoW4.Armoury.dll``: ``$dllHash``
-- ``BepInEx/patchers/DoW4.Armoury/DoW4.Armoury.Updater.dll``: ``$updaterHash``
 
 Check a download in PowerShell with ``Get-FileHash <file>``.
 "@
 $body | Set-Content (Join-Path $dist "release-notes.md")
-
-# The updater's tests (a fake GitHub on localhost: newer code installs, same version and wrong SHA-256 install nothing,
-# the code zip writes nothing outside the plugin DLL and the updater's folder), the last ones with these zips and notes.
-dotnet run --project (Join-Path $root "Updater\Tests") -- $codeZip (Join-Path $dist "release-notes.md") $zip | Out-Host
-if ($LASTEXITCODE -ne 0) { throw "the updater's tests failed: don't publish these zips" }
 
 Write-Host "zip:    $zip ($([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB, Nexus Mods)"
 Write-Host "code:   $codeZip ($([math]::Round((Get-Item $codeZip).Length / 1KB)) KB, GitHub)"
 Write-Host "sha256 zip $zipHash"
 Write-Host "sha256 code $codeHash"
 Write-Host "sha256 dll $dllHash"
-Write-Host "sha256 updater $updaterHash"
 Write-Host $summary
 Write-Host "notes:  $(Join-Path $dist 'release-notes.md')"

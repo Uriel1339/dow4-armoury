@@ -30,13 +30,16 @@ namespace DoW4.Armoury;
 /// on the backpack).
 /// Dec 20 (dev): hero pauldrons read from the game's own hero models while it runs (GameParts), and the Chaplain's
 /// hood as a toggle of its own.
+/// 0.4.3 (Dec 22): no auto-update (Nexus Mods allows no files that connect to the internet unless the mod needs them, and
+/// an auto-updater doesn't count) and no new-pieces notice; RetireUpdater switches off and deletes
+/// the updater of 0.4.2. Pieces that show an empty space where the head should be are held back (release.json hidden).
 /// </summary>
 [BepInPlugin(Guid, "DoW4 Armoury", Version)]
 [BepInDependency("com.dow4painter.ingame", BepInDependency.DependencyFlags.SoftDependency)]
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.armoury";
-  public const string Version = "0.4.2";
+  public const string Version = "0.4.3";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -44,6 +47,11 @@ public class Plugin : BasePlugin
   public override void Load()
   {
     Logger = Log;
+    var retired = RetireUpdater.Run(Paths.BepInExRootPath);
+    if (retired.Count > 0)
+    {
+      Logger.LogInfo("Old auto-updater retired (updates come from Nexus Mods now): " + string.Join("; ", retired));
+    }
     Cfg = new Settings(Config);
     ClassInjector.RegisterTypeInIl2Cpp<Driver>();
     var harmony = new Harmony(Guid);

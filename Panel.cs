@@ -32,9 +32,11 @@ internal static class Panel
   /// not named in release.json comes after them, then Other).</summary>
   static readonly string[] GroupOrder = Release.First.Concat(Release.Dev).ToArray();
 
-  /// <summary>0.4.2: "New pieces in x.y.z" when the latest release (the updater's last check) goes with newer pieces than
-  /// the installed ones, else null (PackNotice). Both files change only while the game is closed: read once.</summary>
-  static readonly string? NewPieces = NewPiecesNotice();
+  /// <summary>0.4.3 (Dec 22: pieces that show an empty space where the head should be; they come back once heads
+  /// work): release.json "hidden", packs held back. They aren't listed and aren't worn (Picks.Follow); their picks stay
+  /// in picks.json, so they come back when a later release takes them off the list. The zip leaves them out
+  /// (package.ps1); this hides them where an earlier zip installed them.</summary>
+  internal static readonly HashSet<string> Hidden = new(ReadList("release.json", "hidden", false), StringComparer.OrdinalIgnoreCase);
 
   const float Step = 0.01f;
   const float Angle = 5f;
@@ -327,13 +329,6 @@ internal static class Panel
     {
       return;
     }
-    // 0.4.2: the updater brings new code from GitHub; new pieces come from Nexus Mods only.
-    if (NewPieces != null)
-    {
-      var news = Row(_body, 28);
-      Label(news, NewPieces + ":", 13, Gold);
-      Btn(news, "Get them from Nexus Mods", () => PackNotice.Open(Plugin.Logger.LogWarning), 0, true, "New pieces");
-    }
     // Dec 20 (Dan: "if you are going to add a toggle, add it separately"): the Chaplain's hood and (same day) his back
     // wing, the Company Master's wings, chest emblem and cloak, a row each.
     foreach (var toggle in Picks.Archetype() != "" ? GameParts.TogglesOn(Picks.Archetype()) : Enumerable.Empty<GameParts.Toggle>())
@@ -515,16 +510,6 @@ internal static class Panel
       Wrap(_body, $"This unit's scheme has no colour for {string.Join(", ", unpainted.Select(Nice))}. Click one to try the scheme's painted colours on it, or keep the piece's own."
         + string.Concat(m.ClothHow.Select(kv => $" {Cap(Nice(kv.Key))} on auto: {kv.Value}.")), Muted);
     }
-  }
-
-  static string? NewPiecesNotice()
-  {
-    var text = PackNotice.Text(Pack.Root, Path.Combine(BepInEx.Paths.BepInExRootPath, "cache", PackNotice.LatestFile));
-    if (text != null)
-    {
-      Plugin.Logger.LogInfo($"Armoury: {text} on Nexus Mods ({PackNotice.Url})");
-    }
-    return text;
   }
 
   static bool? _freehand;

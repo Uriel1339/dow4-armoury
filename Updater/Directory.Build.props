@@ -1,4 +1,0 @@
-<Project>
-  <!-- Stops the mods' shared Directory.Build.props (game interop references, copy into BepInEx/plugins) from reaching
-       the updater: it is a preloader patcher and references only BepInEx's own assemblies (see the csproj). -->
-</Project>

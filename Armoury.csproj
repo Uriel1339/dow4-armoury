@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>DoW4.Armoury</AssemblyName>
     <RootNamespace>DoW4.Armoury</RootNamespace>
-    <Version>0.4.2</Version>
+    <Version>0.4.3</Version>
     <Product>DoW4 Armoury</Product>
   </PropertyGroup>
 
@@ -15,12 +15,6 @@
     <Reference Include="Unity.RenderPipelines.HighDefinition.Runtime"><HintPath>$(Interop)\Unity.RenderPipelines.HighDefinition.Runtime.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Unity.RenderPipelines.Core.Runtime"><HintPath>$(Interop)\Unity.RenderPipelines.Core.Runtime.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.Input.Public"><HintPath>$(Interop)\KingArt.Input.Public.dll</HintPath><Private>false</Private></Reference>
-  </ItemGroup>
-
-  <ItemGroup>
-    <!-- 0.4.2: the auto-updater is its own project (a preloader patcher) in Updater/, with its tests in Updater/Tests. -->
-    <Compile Remove="Updater/**" />
-    <None Remove="Updater/**" />
   </ItemGroup>
 
   <ItemGroup>

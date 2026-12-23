@@ -54,6 +54,8 @@ internal static class Picks
   /// <summary>Picks that couldn't go on yet (Dec 14: the Intercessor's leg bones showed up 15-30 s after the Painter
   /// opened), tried again each half second while the unit is on show (a bone lookup: cheap); saved with the others.</summary>
   static readonly List<Pick> Pending = new();
+  /// <summary>0.4.3: picks of hidden packs (Panel.Hidden) on the unit on show: not put on, saved with the others.</summary>
+  static readonly List<Pick> Kept = new();
   static readonly HashSet<string> Told = new();
 
   static Dictionary<string, List<Pick>> All
@@ -177,14 +179,14 @@ internal static class Picks
       Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
       if (Key != "")
       {
-        if (OnShow.Count == 0 && Pending.Count == 0 && (UnitOf(Key) == Key || !All.ContainsKey(UnitOf(Key))))
+        if (OnShow.Count == 0 && Pending.Count == 0 && Kept.Count == 0 && (UnitOf(Key) == Key || !All.ContainsKey(UnitOf(Key))))
         {
           All.Remove(Key);
         }
         else
         {
           // A variant's own list, empty too while its unit type has pieces (none on this variant, the others keep theirs).
-          All[Key] = OnShow.Values.Concat(Pending).ToList();
+          All[Key] = OnShow.Values.Concat(Pending).Concat(Kept).ToList();
         }
       }
       // Picks on named mounts are written as before 0.4.0 (no empty clicked-spot fields).
@@ -226,6 +228,7 @@ internal static class Picks
       }
       OnShow.Clear();
       Pending.Clear();
+      Kept.Clear();
       Key = "";
     }
     foreach (var k in All.Keys.Where(k => k.StartsWith(scheme + "|", StringComparison.Ordinal)).ToList())
@@ -287,7 +290,7 @@ internal static class Picks
       .Where(d => File.Exists(Path.Combine(d, "part.json")))
       .Select(Path.GetFileName)
       .OfType<string>()
-      .Where(id => !GameParts.Owns(id) && Allowed(id, archetype) && (OnShow.ContainsKey(id) || Fits(id)));
+      .Where(id => !GameParts.Owns(id) && !Panel.Hidden.Contains(id) && Allowed(id, archetype) && (OnShow.ContainsKey(id) || Fits(id)));
     // Dec 20: the hero pauldrons read from the game's own models (GameParts) go with them.
     return own.Concat(GameParts.Listed(archetype)).OrderBy(x => x).ToArray();
   }
@@ -583,10 +586,20 @@ internal static class Picks
     }
     OnShow.Clear();
     Pending.Clear();
+    Kept.Clear();
     if (All.TryGetValue(key, out var list) || All.TryGetValue(UnitOf(key), out list))
     {
       foreach (var pick in list.ToList())
       {
+        if (Panel.Hidden.Contains(pick.Pack))
+        {
+          Kept.Add(pick);
+          if (Told.Add("hidden|" + pick.Pack))
+          {
+            Plugin.Logger.LogInfo($"Armoury: {pick.Pack} is held back in this version (release.json hidden); kept in the picks, not put on");
+          }
+          continue;
+        }
         if (!Allowed(pick.Pack, archetype))
         {
           if (Told.Add(key + "|not here|" + pick.Pack))
@@ -726,6 +739,8 @@ internal static class Picks
       {
         TakeOff(other);
       }
+      // 0.4.3: a kept pick of a held-back helmet (Panel.Hidden) gives way too, or both would come back on one head.
+      Kept.RemoveAll(k => k.Pack != packId && Covers(k.Pack));
     }
     // One hero pauldron a shoulder (Dec 20).
     foreach (var other in OnShow.Keys.Where(k => k != packId && GameParts.SameSlot(k, packId)).ToList())
