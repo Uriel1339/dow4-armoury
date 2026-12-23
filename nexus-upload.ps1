@@ -42,6 +42,8 @@ if ($Description -eq "") { $Description = "Pieces for the Army Painter's units. 
 if ($Description.Length -gt 255) { throw "the description has $($Description.Length) characters; Nexus takes 255 at most" }
 if ($Zip -eq "") { $Zip = Join-Path $PSScriptRoot "dist\DoW4-Armoury-$Version.zip" }
 if (-not (Test-Path $Zip)) { throw "no zip at $Zip (run .\package.ps1 first)" }
+# .NET file calls resolve relative paths against the process folder, not PowerShell's location (0.4.5 optional upload).
+$Zip = (Resolve-Path $Zip).Path
 $size = (Get-Item $Zip).Length
 $hashFile = "$Zip.sha256"
 if (Test-Path $hashFile) {
