@@ -5,7 +5,8 @@ back pieces, arms and cockpit parts. Each piece takes the paint of the scheme on
 Painter (and in DoW4 Painter's Studio screenshots). Battle support is coming soon; for now battles show the stock models.
 
 Download: the release zip on Nexus Mods, https://www.nexusmods.com/warhammer40000dawnofwariv/mods/121. This repo holds the code only; the part
-packs (meshes and maps) ship in the release zip.
+packs (meshes and maps) ship in the Nexus zip. GitHub releases (0.4.2 and later) carry the code only,
+`DoW4-Armoury-code-<version>.zip`, for the auto-updater.
 
 ## What's in a release
 
@@ -32,7 +33,27 @@ out of release builds; dev builds embed it and the panel marks those groups "(de
 ## Install
 
 Extract the release zip into the folder that contains `DawnOfWar4.exe`. The files go to
-`BepInEx\plugins\DoW4.Armoury` (the DLL, `parts\<id>\` per piece, README.txt, CREDITS.txt).
+`BepInEx\plugins\DoW4.Armoury` (the DLL, `parts\<id>\` per piece, `parts\packs-version.txt`, README.txt, CREDITS.txt)
+and `BepInEx\patchers\DoW4.Armoury` (the updater).
+
+## Auto-update
+
+From 0.4.2 the code updates itself, the way DoW4 Painter, DoW4 Scheme Picker and DoW4 Beam Colours do; the pieces
+don't, since they ship on Nexus Mods only (and Nexus downloads through its API need Premium).
+
+- Before the game loads its plugins, the updater (`BepInEx\patchers\DoW4.Armoury\DoW4.Armoury.Updater.dll`) asks
+  GitHub for the latest release of this repo, at most every 6 hours. A newer release's
+  `DoW4-Armoury-code-<version>.zip` is downloaded and checked against the SHA-256 in the release notes (or GitHub's
+  digest). Only DLLs directly in `BepInEx\plugins\DoW4.Armoury` and the files of `BepInEx\patchers\DoW4.Armoury` are
+  written; `parts\`, the config and other mods are never touched, whatever the zip holds. A failed check never stops
+  the game; it is tried again an hour later.
+- Each release's notes carry a line `Packs: x.y.z`: the release whose pieces it goes with (`packs_version` in
+  `release.json`). The updater keeps the latest one in `BepInEx\cache\dow4-armoury-packs-latest.txt`; the Nexus zip
+  carries the installed set in `parts\packs-version.txt`. When the installed set is older, the panel shows
+  "New pieces in x.y.z" with a button that opens the Nexus Mods page (`PackNotice.cs`). Pieces without
+  `packs-version.txt` (zips before 0.4.2, dev installs) show no line.
+- Settings (`BepInEx\config\com.dow4painter.armoury.updater.cfg`): `[Updates] AutoUpdate` (true; false to update by
+  hand from Nexus Mods, and no check at all) and `CheckHours` (6).
 
 ## Use
 
@@ -59,14 +80,35 @@ dotnet build Armoury.csproj -c Release -p:SkipCopyToGame=true
 
 ## Releases
 
-`package.ps1` builds the Release DLL (no debug information), collects the packs of the `first_version` groups (by
-part.json `"group"`, else the same id rule as `Panel.GroupOf`), adds `package\README.txt` and `package\CREDITS.txt`,
-and writes `dist\DoW4-Armoury-<version>.zip` (`BepInEx\plugins\DoW4.Armoury\...`), its SHA-256 and
-`dist\release-notes.md`. `.\package.ps1 -ListOnly` lists the packs without building. The version comes from
-`Armoury.csproj` and must match `Plugin.Version`.
+`package.ps1` builds the Release DLL and the updater (no debug information), collects the packs of the
+`first_version` groups (by part.json `"group"`, else the same id rule as `Panel.GroupOf`), adds `package\README.txt`,
+`package\CREDITS.txt` and `parts\packs-version.txt`, and writes two zips with their SHA-256 and
+`dist\release-notes.md`:
+
+- `dist\DoW4-Armoury-<version>.zip` for Nexus Mods: the plugin, the pieces and the updater.
+- `dist\DoW4-Armoury-code-<version>.zip` for GitHub: `DoW4.Armoury.dll` and the updater only. GitHub never gets pieces.
+
+It then runs the updater's tests (`dotnet run --project Updater\Tests`: a fake GitHub on localhost), the last ones with
+these zips and notes. `.\package.ps1 -ListOnly` lists the packs without building. The version comes from
+`Armoury.csproj` and must match `Plugin.Version`, `Updater\Armoury.Updater.csproj` and `Updater\Updater.cs`.
+`release.json` `packs_version` names the release whose pieces this one ships: set it to the new version whenever the
+pieces change (package.ps1 compares them with `dist\DoW4-Armoury-<packs_version>.zip` when that zip is there).
 
 `nexus-upload.ps1` sends the zip to Nexus Mods (API v3): a new version of the main file, or the first file of a new
 mod page.
+
+Steps for a release (the version in the four files above, the changelog in `dist\notes-<version>.md`):
+
+```
+.\package.ps1 -Notes dist\notes-<version>.md
+git commit -am "DoW4 Armoury <version>"; git push
+gh release create v<version> dist\DoW4-Armoury-code-<version>.zip -F dist\release-notes.md --title "DoW4 Armoury <version>"
+.\nexus-upload.ps1 -ModId 121 -FileId 8673093
+```
+
+The GitHub release reaches the players' updaters at once (within their CheckHours); Nexus Mods gets the full zip
+with the pieces. Publish both: the panel sends players with older pieces to Nexus Mods (when the pieces changed,
+the Nexus upload can go first, so the new file is there when the panel points to it).
 
 ## Part packs
 

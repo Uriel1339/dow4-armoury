@@ -15,6 +15,16 @@
 /package/*
 !/package/README.txt
 !/package/CREDITS.txt
+# 0.4.2: the auto-updater (a preloader patcher) and its tests: source and project files only.
+!/Updater/
+/Updater/*
+!/Updater/*.cs
+!/Updater/*.csproj
+!/Updater/Directory.Build.props
+!/Updater/Tests/
+/Updater/Tests/*
+!/Updater/Tests/*.cs
+!/Updater/Tests/*.csproj
 
 # Never public, even if listed above by mistake.
 *.bak*

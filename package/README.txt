@@ -46,13 +46,24 @@ INSTALL
    https://www.nexusmods.com/warhammer40000dawnofwariv/mods/2
 2. Extract this zip into the folder that contains DawnOfWar4.exe
    (Steam: right-click Dawn of War IV > Manage > Browse local files).
-   The files go to BepInEx\plugins\DoW4.Armoury.
+   The files go to BepInEx\plugins\DoW4.Armoury (and the updater to BepInEx\patchers\DoW4.Armoury).
 3. Start the game and open the Painter.
 
-Updating: extract the new zip over the old version. Your pieces stay.
+Updating: the code updates itself (below). For new pieces, extract the new zip over the old version.
+Your picks stay.
 Turning it off: set Enabled = false in BepInEx\config\com.dow4painter.armoury.cfg.
-Removing it: delete BepInEx\plugins\DoW4.Armoury (and, if you like, BepInEx\config\DoW4.Armoury,
-BepInEx\config\com.dow4painter.armoury.cfg and BepInEx\cache\DoW4Armoury).
+Removing it: delete BepInEx\plugins\DoW4.Armoury and BepInEx\patchers\DoW4.Armoury (and, if you like,
+BepInEx\config\DoW4.Armoury, BepInEx\config\com.dow4painter.armoury.cfg and BepInEx\cache\DoW4Armoury).
+
+
+UPDATES
+
+Before the game starts, the mod checks GitHub at most every 6 hours and installs a newer version of
+its code. It only replaces DoW4.Armoury.dll and the updater; your pieces, picks and settings stay.
+New pieces come from Nexus Mods only: when there are some, the Armoury panel shows "New pieces in
+x.y.z" with a button to the Nexus Mods page.
+To update by hand instead: set AutoUpdate = false in
+BepInEx\config\com.dow4painter.armoury.updater.cfg.
 
 
 SETTINGS (BepInEx\config\com.dow4painter.armoury.cfg)

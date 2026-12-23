@@ -36,7 +36,7 @@ namespace DoW4.Armoury;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.armoury";
-  public const string Version = "0.4.1";
+  public const string Version = "0.4.2";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
