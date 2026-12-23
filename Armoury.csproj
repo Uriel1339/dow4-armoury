@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>DoW4.Armoury</AssemblyName>
     <RootNamespace>DoW4.Armoury</RootNamespace>
-    <Version>0.4.4</Version>
+    <Version>0.4.5</Version>
     <Product>DoW4 Armoury</Product>
   </PropertyGroup>
 
@@ -15,6 +15,12 @@
     <Reference Include="Unity.RenderPipelines.HighDefinition.Runtime"><HintPath>$(Interop)\Unity.RenderPipelines.HighDefinition.Runtime.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Unity.RenderPipelines.Core.Runtime"><HintPath>$(Interop)\Unity.RenderPipelines.Core.Runtime.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.Input.Public"><HintPath>$(Interop)\KingArt.Input.Public.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Dec 23: package.ps1 builds into dist\build (its obj there): without this a later dev build also compiles that
+         obj's generated attribute files (CS0579 duplicates). -->
+    <Compile Remove="dist\**" />
   </ItemGroup>
 
   <ItemGroup>

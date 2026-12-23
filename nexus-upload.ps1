@@ -3,17 +3,26 @@
 #
 #   .\nexus-upload.ps1 -ModId <id> -FileId <id>    a new version of the main file (the old version is archived)
 #   .\nexus-upload.ps1 -ModId <id> -FileId new     the first main file on a new mod page (prints its file id)
+#   .\nexus-upload.ps1 -ModId <id> -FileId new -Category optional -Zip <zip> -Name <name> -Description <text>
+#                                                  0.4.5: a new optional file (prints its file id); later, with that
+#                                                  -FileId, a new version of it (the old one archived)
 #
 # ModId: the mod's API id, or the number in the mod page's URL (.../warhammer40000dawnofwariv/mods/<n>), which is looked
 # up. FileId: the main file's id (mod page > Files > "Advanced"; not the short unique id), once the first file exists.
 # The API key is read from the NEXUSMODS_API_KEY line of an .env file (default: dow4painter.com\.env next to dow4-mods)
 # and never printed. -DryRun checks the inputs and the key's presence without sending anything.
+# -Category main (default) sets the mod page's version and adds the changelog (from dist\release-notes.md unless
+# -Changelog is given). -Category optional does neither (a changelog only with -Changelog) and needs -Zip, -Name and
+# -Description. -Name and -Description default to the main file's. Nexus takes 255 characters of description at most.
 param(
   [Parameter(Mandatory = $true)][string]$ModId,
   [Parameter(Mandatory = $true)][string]$FileId,
   [string]$Version = "",
   [string]$Zip = "",
   [string]$Changelog = "",
+  [string]$Name = "",
+  [ValidateSet("main", "optional")][string]$Category = "main",
+  [string]$Description = "",
   [string]$EnvFile = (Join-Path $PSScriptRoot "..\..\dow4painter.com\.env"),
   [string]$Game = "warhammer40000dawnofwariv",
   [switch]$DryRun
@@ -24,6 +33,13 @@ $api = "https://api.nexusmods.com/v3"
 if ($Version -eq "") {
   $Version = ([xml](Get-Content (Join-Path $PSScriptRoot "Armoury.csproj") -Raw)).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1
 }
+if ($Category -eq "optional") {
+  # An optional file has no default zip, name or description: they would be the main file's.
+  if ($Zip -eq "" -or $Name -eq "" -or $Description -eq "") { throw "-Category optional needs -Zip, -Name and -Description" }
+}
+if ($Name -eq "") { $Name = "DoW4 Armoury" }
+if ($Description -eq "") { $Description = "Pieces for the Army Painter's units. Extract into the folder with DawnOfWar4.exe. Requires the BepInEx Pack for Dawn of War IV." }
+if ($Description.Length -gt 255) { throw "the description has $($Description.Length) characters; Nexus takes 255 at most" }
 if ($Zip -eq "") { $Zip = Join-Path $PSScriptRoot "dist\DoW4-Armoury-$Version.zip" }
 if (-not (Test-Path $Zip)) { throw "no zip at $Zip (run .\package.ps1 first)" }
 $size = (Get-Item $Zip).Length
@@ -33,7 +49,7 @@ if (Test-Path $hashFile) {
   $have = (Get-FileHash $Zip -Algorithm SHA256).Hash.ToLower()
   if ($want -ne $have) { throw "the zip's SHA-256 is not the one package.ps1 wrote ($hashFile)" }
 }
-if ($Changelog -eq "") {
+if ($Changelog -eq "" -and $Category -eq "main") {
   # The release notes above the requirements block, without Markdown bold (as the Painter's workflow sends them).
   $notes = Join-Path $PSScriptRoot "dist\release-notes.md"
   if (Test-Path $notes) {
@@ -52,7 +68,9 @@ $key = ($line -replace '^\s*NEXUSMODS_API_KEY\s*=\s*', '').Trim().Trim('"').Trim
 if ($key -eq "") { throw "NEXUSMODS_API_KEY is empty in $EnvFile" }
 $headers = @{ apikey = $key; "User-Agent" = "DoW4-Armoury-upload" }
 
-Write-Host "zip: $Zip ($([math]::Round($size / 1MB, 1)) MB), version $Version, mod $ModId, file $FileId"
+Write-Host "zip: $Zip ($([math]::Round($size / 1MB, 1)) MB), version $Version, mod $ModId, file $FileId, $Category file `"$Name`""
+Write-Host "description: $Description"
+Write-Host "changelog: $(if ($Changelog -ne '') { "$($Changelog.Length) characters" } else { 'none' })"
 if ($DryRun) { Write-Host "dry run: key found, nothing sent"; return }
 
 function Invoke-Nexus([string]$method, [string]$path, $body = $null) {
@@ -103,14 +121,14 @@ for ($t = 0; $t -lt 60 -and $state -ne "available"; $t++) {
 }
 if ($state -ne "available") { throw "upload $($up.id) not available after waiting" }
 
-# 3. The file: a new version of the main file, or the first main file.
+# 3. The file: a new version of a file, or a new file. Only the main file sets the mod page's version.
 $file = @{
   upload_id = $up.id
-  name = "DoW4 Armoury"
+  name = $Name
   version = $Version
-  description = "Pieces for the Army Painter's units. Extract into the folder with DawnOfWar4.exe. Requires the BepInEx Pack for Dawn of War IV."
-  file_category = "main"
-  update_mod_version = $true
+  description = $Description
+  file_category = $Category
+  update_mod_version = ($Category -eq "main")
 }
 if ($FileId -eq "new") {
   $file.mod_id = $ModId
@@ -118,7 +136,7 @@ if ($FileId -eq "new") {
   $file.allow_mod_manager_download = $true
   $file.show_requirements_pop_up = $true
   $made = (Invoke-Nexus POST "/mod-files" $file).data
-  Write-Host "main file created: id $($made.id) (game-scoped $($made.game_scoped_id)); pass -FileId $($made.id) next time"
+  Write-Host "$Category file created: id $($made.id) (game-scoped $($made.game_scoped_id)); pass -FileId $($made.id) next time"
 }
 else {
   $file.archive_existing_file = $true

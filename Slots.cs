@@ -37,8 +37,9 @@ internal static class Slots
   static readonly Dictionary<string, Rule> Cache = new();
 
   /// <summary>The head an open helmet gets when none is on (part.json "needs_head": true); "needs_head": "&lt;id&gt;" names
-  /// another.</summary>
-  internal const string DefaultHead = "head-dansk";
+  /// another. Dec 23 (Andreas: "the default helmet should probably be commander cassius instead of lieutenant dansk"):
+  /// Cassius, was Dansk.</summary>
+  internal const string DefaultHead = "head-cassius";
 
   internal static void Forget(string id) => Cache.Remove(id);
 

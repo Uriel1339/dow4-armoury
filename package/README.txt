@@ -14,6 +14,12 @@ GROUPS IN THIS VERSION
 The panel lists only the groups that have a piece for the unit on show (the Cockpit shows on the
 Warsuit and the Scout Sentinel, the helmets and heads on Space Marines). ZC helmets are Star Wars
 Zero Company helmets (clone troopers and more) sized for Space Marines.
+SM2 HERO HELMETS and SM2 SCOUT HELMETS hold the open hero helmets, hoods and masks: they put a DoW4
+head on under themselves (Cassius unless you pick another from DoW4 Heads).
+SM2 Pauldrons (Experimental): left and right shoulder pads. Their paint zones aren't finished on
+every pad yet, so some trims, emblems or panels share a colour they shouldn't. They are an optional
+file on Nexus Mods, not in this zip: DoW4 Armoury - SM2 Pauldrons (Experimental) on the Files tab.
+Without it the panel shows the group on Space Marines with a note that it's a separate download.
 DoW4 Pauldrons hold no files: the mod reads the hero pauldrons (Chaplain, Chief Librarian, Phobos
 Captain, Terminator Captain) from your own game while it runs and keeps a copy in
 BepInEx\cache\DoW4Armoury on your PC.
@@ -47,11 +53,13 @@ INSTALL
 2. Extract this zip into the folder that contains DawnOfWar4.exe
    (Steam: right-click Dawn of War IV > Manage > Browse local files).
    The files go to BepInEx\plugins\DoW4.Armoury.
-3. Start the game and open the Painter.
+3. Optional: extract DoW4-Armoury-SM2-Pauldrons-{{VERSION}}.zip into the same folder for the SM2
+   pads. It needs this version or later and replaces none of this zip's files.
+4. Start the game and open the Painter.
 
 Updating: extract the new zip over the old version. Your picks stay.
 Turning it off: set Enabled = false in BepInEx\config\com.dow4painter.armoury.cfg.
-Removing it: delete BepInEx\plugins\DoW4.Armoury (and, if you like,
+Removing it: delete BepInEx\plugins\DoW4.Armoury, pads included (and, if you like,
 BepInEx\config\DoW4.Armoury, BepInEx\config\com.dow4painter.armoury.cfg and BepInEx\cache\DoW4Armoury).
 
 

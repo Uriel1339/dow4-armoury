@@ -459,9 +459,16 @@ internal static class Panel
     {
       // Dec 16 (Andreas: "it runs way too long ... emblems should likely be accordions that open/close"): the pieces in
       // groups, one group open at a time, two pieces a row, named without the group's word. Dec 23: a long group opens
-      // into sub-groups (PanelGroups), one open at a time.
-      foreach (var group in Groups(ids))
+      // into sub-groups (PanelGroups), one open at a time. 0.4.5: an optional download's group with no piece installed
+      // shows its heading in its place and a note where to get it (MissingOptional).
+      var groups = Groups(ids).ToDictionary(g => g.Key);
+      foreach (var key in groups.Keys.Concat(MissingOptional()).Distinct().OrderBy(OrderOf).ThenBy(k => k).ToArray())
       {
+        if (!groups.TryGetValue(key, out var group))
+        {
+          MissingRow(key);
+          continue;
+        }
         var open = OpenPath.Count > 0 && OpenPath[0] == group.Key;
         GroupRow("Group " + group.Key, Heading(group.Key), group.ToArray(), open, 0, () =>
         {
@@ -911,16 +918,117 @@ internal static class Panel
   static string Nice(string material) => material.Replace('_', ' ');
 
   /// <summary>The pieces by group, in the panel's order.</summary>
-  static IEnumerable<IGrouping<string, string>> Groups(string[] ids) =>
-    ids.GroupBy(GroupOf).OrderBy(g => Array.IndexOf(GroupOrder, g.Key) is var k && k >= 0 ? k : g.Key == "Other" ? 999 : 500).ThenBy(g => g.Key);
+  static IEnumerable<IGrouping<string, string>> Groups(string[] ids) => ids.GroupBy(GroupOf).OrderBy(g => OrderOf(g.Key)).ThenBy(g => g.Key);
+
+  /// <summary>A group's place in the panel: release.json's order, then groups it doesn't name, then Other.</summary>
+  static int OrderOf(string group) => Array.IndexOf(GroupOrder, group) is var k && k >= 0 ? k : group == "Other" ? 999 : 500;
+
+  /// <summary>0.4.5 (Dec 23): release.json "optional_files", groups that ship as an optional download of their own (the
+  /// main zip leaves them out). Per group: the unit types it goes on ("units", archetype ids; an id also covers those
+  /// that start with it and "_", as part.json's) and the stock part its pieces replace ("replaces"), so a unit without
+  /// that part (a Rhino) doesn't list it.</summary>
+  static readonly Dictionary<string, (string[] Units, string Replaces)> Optional = ReadOptional();
+
+  static string[]? _optionalFor;
+  static string[] _optionalMissing = Array.Empty<string>();
+
+  /// <summary>The optional groups with no piece installed that would go on the unit on show. The panel heads each with a
+  /// note to download it separately: static text, nothing is checked online (Nexus Mods allows no update checks).</summary>
+  static string[] MissingOptional()
+  {
+    if (Optional.Count == 0)
+    {
+      return Array.Empty<string>();
+    }
+    // The installed groups, read again only when the parts folder's listing changes (Picks.Listed keeps its array).
+    var listed = Picks.Listed();
+    if (!ReferenceEquals(listed, _optionalFor))
+    {
+      _optionalFor = listed;
+      var have = new HashSet<string>(listed.Select(GroupOf), StringComparer.Ordinal);
+      _optionalMissing = Optional.Keys.Where(g => !have.Contains(g)).ToArray();
+    }
+    var archetype = Picks.Archetype();
+    if (archetype == "" || _optionalMissing.Length == 0)
+    {
+      return Array.Empty<string>();
+    }
+    static bool Is(string a, string u) => a == u || a.StartsWith(u + "_", StringComparison.Ordinal);
+    return _optionalMissing.Where(g => Optional[g] is var o
+      && (o.Units.Length == 0 || o.Units.Any(u => Is(archetype, u)))
+      && (o.Replaces == "" || Mounts.HasReplaced(o.Replaces))).ToArray();
+  }
+
+  const string NotInstalled = "Not installed: download it separately on Nexus Mods (optional file on the DoW4 Armoury page).";
+
+  /// <summary>An optional group that isn't installed: its heading in a group row's box, greyed and not a button (nothing
+  /// to open), then where to get it.</summary>
+  static void MissingRow(string group)
+  {
+    var head = Row(_body!, 28);
+    var box = Node("Missing " + group, head);
+    Add<Image>(box.gameObject).color = ButtonColor;
+    Frame(box.gameObject, LineColor);
+    Flex(box.gameObject);
+    var l = Label(box, "   " + Heading(group), 12, Muted);
+    l.fontStyle = FontStyles.UpperCase;
+    l.rectTransform.anchorMin = Vector2.zero;
+    l.rectTransform.anchorMax = Vector2.one;
+    l.rectTransform.offsetMin = new Vector2(4, 0);
+    l.rectTransform.offsetMax = new Vector2(-4, 0);
+    var count = Label(head, "0", 13, Muted);
+    count.alignment = TextAlignmentOptions.MidlineRight;
+    Width(count.gameObject, 44);
+    Wrap(_body!, NotInstalled, Muted);
+  }
+
+  static Dictionary<string, (string[] Units, string Replaces)> ReadOptional()
+  {
+    var o = new Dictionary<string, (string[] Units, string Replaces)>(StringComparer.Ordinal);
+    try
+    {
+      using var s = typeof(Panel).Assembly.GetManifestResourceStream("DoW4.Armoury.release.json");
+      if (s == null)
+      {
+        return o;
+      }
+      using var doc = System.Text.Json.JsonDocument.Parse(s);
+      if (!doc.RootElement.TryGetProperty("optional_files", out var map) || map.ValueKind != System.Text.Json.JsonValueKind.Object)
+      {
+        return o;
+      }
+      foreach (var g in map.EnumerateObject())
+      {
+        var units = g.Value.ValueKind == System.Text.Json.JsonValueKind.Object && g.Value.TryGetProperty("units", out var u)
+          && u.ValueKind == System.Text.Json.JsonValueKind.Array
+          ? u.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x != "").ToArray()
+          : Array.Empty<string>();
+        var replaces = g.Value.ValueKind == System.Text.Json.JsonValueKind.Object && g.Value.TryGetProperty("replaces", out var r)
+          && r.ValueKind == System.Text.Json.JsonValueKind.String ? r.GetString() ?? "" : "";
+        o[g.Name] = (units, replaces);
+      }
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogWarning("Armoury: release.json optional_files not read: " + e.Message);
+    }
+    return o;
+  }
 
   /// <summary>A group's heading: "(dev)" after a group that isn't in the first public version (none marked when
   /// release.json couldn't be read).</summary>
-  static string Heading(string group) => Release.First.Length == 0 || Release.First.Contains(group) ? group : group + " (dev)";
+  static string Heading(string group) => Release.First.Length == 0 || Release.First.Contains(group)
+    ? Experimental.Contains(group) ? group + " (Experimental)" : group
+    : group + " (dev)";
+
+  /// <summary>0.4.5 (Dec 23, Andreas: "maybe add for public mod version (Experimental) or something like that so ppl can
+  /// have them but showing they don't work 100%"): release.json "experimental", public groups whose heading says so.</summary>
+  static readonly HashSet<string> Experimental = new(ReadList("release.json", "experimental", false), StringComparer.Ordinal);
 
   /// <summary>Dev bridge "groups": the headings the panel shows for the unit on show, in order, with their counts.</summary>
   internal static string GroupList() =>
-    $"on {(Picks.Archetype() is { Length: > 0 } a ? a : "(none)")}: " + string.Join(" | ", Groups(Picks.Available()).Select(g => $"{Heading(g.Key)} {g.Count()}"));
+    $"on {(Picks.Archetype() is { Length: > 0 } a ? a : "(none)")}: " + string.Join(" | ", Groups(Picks.Available()).Select(g => (g.Key, $"{Heading(g.Key)} {g.Count()}"))
+      .Concat(MissingOptional().Select(g => (g, $"{Heading(g)} not installed"))).OrderBy(x => OrderOf(x.Item1)).ThenBy(x => x.Item1).Select(x => x.Item2));
 
   static (string[] First, string[] Dev) ReadRelease()
   {

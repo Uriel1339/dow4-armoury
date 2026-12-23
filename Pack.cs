@@ -68,6 +68,14 @@ internal sealed class SkinSpec
   public Vector3 Lean;
   /// <summary>The unit type the piece was read from (its own pose: no Lean there).</summary>
   public string LeanOff = "";
+  /// <summary>Per joint: not turned by part.json fit_on "turn" but by its "neck_turn" (skin "unturned": joint indices;
+  /// Dec 23, Andreas: the droid heads need their neck "stick". The rod rides a second head_JNT entry so the head can be
+  /// levelled on a Necron while the rod still runs down into the neck).</summary>
+  public bool[] Unturned = Array.Empty<bool>();
+  /// <summary>Where the unturned joints turn (skin "neck_pivot", the mesh's axes, metres; Dec 23: the droid's own head
+  /// bone, where the rod's top meets the head), carried along with the turned head so the rod stays on it. Null: the
+  /// head joint.</summary>
+  public Vector3? NeckPivot;
 }
 
 /// <summary>A picture only the game's own reader takes (Pack.Load off the main thread): Picks reads the piece on the
@@ -679,6 +687,22 @@ internal sealed class Pack
       {
         spec.Fallback[e.Name] = e.Value.GetString() ?? "";
       }
+    }
+    spec.Unturned = new bool[spec.Joints.Length];
+    if (sk.TryGetProperty("unturned", out var ut) && ut.ValueKind == JsonValueKind.Array)
+    {
+      foreach (var e in ut.EnumerateArray())
+      {
+        if (e.ValueKind == JsonValueKind.Number && e.TryGetInt32(out var k) && k >= 0 && k < spec.Joints.Length)
+        {
+          spec.Unturned[k] = true;
+        }
+      }
+    }
+    if (sk.TryGetProperty("neck_pivot", out var np) && np.ValueKind == JsonValueKind.Array && np.GetArrayLength() == 3)
+    {
+      var f = np.EnumerateArray().Select(x => x.GetSingle()).ToArray();
+      spec.NeckPivot = new Vector3(f[0], f[1], f[2]);
     }
     return spec;
   }

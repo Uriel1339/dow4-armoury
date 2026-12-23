@@ -1,9 +1,15 @@
 {
   "_about": "Armoury groups of the public release (Dec 22 2026). Embedded in the DLL: the panel lists these groups first, in this order. package.ps1 ships only the packs whose panel group (part.json \"group\", else Panel.GroupOf's id rule) is listed in first_version. A developer's own groups and held-back packs go in release.local.json, which is not in this repo and not in release builds. packs_version: the release whose pieces this one ships; the Nexus zip carries it as parts/packs-version.txt (plain data: nothing reads it online). Set it to the new version whenever the shipped pieces change.",
-  "packs_version": "0.4.4",
+  "packs_version": "0.4.5",
   "hidden_about": "0.4.3 (Dec 22): these pieces show an empty space where the head should be; they come back once heads work. package.ps1 leaves them out of the zip; the panel (Panel.Hidden) doesn't list them and doesn't put them on where an earlier zip installed them. Their picks stay in picks.json. Take an id off the list to bring it back.",
   "hidden": ["zch-out001", "zch-coi001", "zch-coi002", "zch-coi003", "zch-coi005", "zch-coi006", "zch-coi007"],
-  "first_version": ["DoW4 Helmets", "DoW4 Pauldrons", "Back", "Arms", "Cockpit", "DoW4 Heads", "SM2 CHAPTER HELMETS", "SM2 HELMETS", "ZC helmets"],
+  "first_version": ["DoW4 Helmets", "DoW4 Pauldrons", "Back", "Arms", "Cockpit", "DoW4 Heads", "SM2 CHAPTER HELMETS", "SM2 HELMETS", "SM2 HERO HELMETS", "SM2 SCOUT HELMETS", "ZC helmets", "SM2 Pauldrons"],
+  "experimental_about": "0.4.5 (Dec 23): public groups whose panel heading says (Experimental): their paint zones aren't finished on every piece.",
+  "experimental": ["SM2 Pauldrons"],
+  "optional_about": "0.4.5 (Dec 23): first_version groups that ship as an optional file of their own on Nexus Mods (zip: the file name before -<version>.zip, same BepInEx/plugins/DoW4.Armoury/parts layout, no DLL). The main zip leaves them out. With none of a group's pieces installed, the panel shows its heading and a note to download it separately, on the unit types in units (archetype ids, prefix rule as part.json's) that have the stock part in replaces. Static text: nothing is checked online.",
+  "optional_files": {
+    "SM2 Pauldrons": { "zip": "DoW4-Armoury-SM2-Pauldrons", "units": ["spm"], "replaces": "shoulder_left" }
+  },
   "packs_hold": {
     "DoW4 Helmets": "meshes and maps extracted from Dawn of War IV's files (no-hood: none, hide only; Helmet crest: our own model)",
     "DoW4 Pauldrons": "no pack files: read from the player's own game models while it runs (GameParts), cached on that PC",
@@ -13,6 +19,9 @@
     "DoW4 Heads": "meshes and maps extracted from Dawn of War IV's files (albedo.png included)",
     "SM2 CHAPTER HELMETS": "meshes and maps converted from Space Marine 2's files",
     "SM2 HELMETS": "meshes and maps converted from Space Marine 2's files",
-    "ZC helmets": "meshes and maps converted from Star Wars Zero Company's files (full-head helmets; 0.4.3 holds 7 of the 27 back, see hidden)"
+    "SM2 HERO HELMETS": "meshes and maps converted from Space Marine 2's files (open hero helmets and hoods wear a DoW4 head under them)",
+    "SM2 SCOUT HELMETS": "meshes and maps converted from Space Marine 2's files (sniper helmets, hoods and masks)",
+    "ZC helmets": "meshes and maps converted from Star Wars Zero Company's files (full-head helmets; 0.4.3 holds 7 of the 27 back, see hidden)",
+    "SM2 Pauldrons": "meshes and maps converted from Space Marine 2's files (shoulder pads, left and right; experimental: paint zones not finished on every pad)"
   }
 }

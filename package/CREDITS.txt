@@ -20,8 +20,9 @@ Company's own models. They belong to their owners and are included only so the p
 - Arms: the Cadian Guardsman arms from Dawn of War IV's models.
 - Cockpit: the Sentinel dashboard and the Warsuit pilot from Dawn of War IV's models.
 - Back: our own models (banner, candles), made for the Armoury.
-- SM2 CHAPTER HELMETS, SM2 HELMETS: meshes and maps converted from Warhammer 40,000: Space Marine 2's
-  models (Saber Interactive / Focus Entertainment).
+- SM2 CHAPTER HELMETS, SM2 HELMETS, SM2 HERO HELMETS, SM2 SCOUT HELMETS, SM2 Pauldrons: meshes and
+  maps converted from Warhammer 40,000: Space Marine 2's models (Saber Interactive / Focus
+  Entertainment).
 - ZC helmets: meshes and maps converted from Star Wars Zero Company's models (Lucasfilm / Bit
   Reactor / Electronic Arts).
 

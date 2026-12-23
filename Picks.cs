@@ -905,20 +905,20 @@ internal static class Picks
     }
   }
 
-  static readonly Dictionary<string, (bool Covers, Dictionary<string, float> SizeOn, Dictionary<string, (float Size, Vector3 Move, Vector3 Turn)> FitOn)> HeadCache = new();
+  static readonly Dictionary<string, (bool Covers, Dictionary<string, float> SizeOn, Dictionary<string, (float Size, Vector3 Move, Vector3 Turn, Vector3 NeckTurn)> FitOn)> HeadCache = new();
 
-  static (bool Covers, Dictionary<string, float> SizeOn, Dictionary<string, (float Size, Vector3 Move, Vector3 Turn)> FitOn) HeadRules(string id)
+  static (bool Covers, Dictionary<string, float> SizeOn, Dictionary<string, (float Size, Vector3 Move, Vector3 Turn, Vector3 NeckTurn)> FitOn) HeadRules(string id)
   {
     if (GameParts.Owns(id))
     {
       // built in (GameParts): no part.json, covers no head
-      return (false, new Dictionary<string, float>(), new Dictionary<string, (float, Vector3, Vector3)>());
+      return (false, new Dictionary<string, float>(), new Dictionary<string, (float, Vector3, Vector3, Vector3)>());
     }
     if (!HeadCache.TryGetValue(id, out var r))
     {
       var covers = false;
       var size = new Dictionary<string, float>();
-      var fit = new Dictionary<string, (float, Vector3, Vector3)>();
+      var fit = new Dictionary<string, (float, Vector3, Vector3, Vector3)>();
       try
       {
         using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Pack.Root, id, "part.json")));
@@ -941,7 +941,7 @@ internal static class Picks
           foreach (var kv in fo.EnumerateObject().Where(x => x.Value.ValueKind == JsonValueKind.Object))
           {
             var s = kv.Value.TryGetProperty("size", out var sv) && sv.ValueKind == JsonValueKind.Number ? (float)sv.GetDouble() : 1f;
-            fit[kv.Name] = (Math.Clamp(s, 0.3f, 3f), Vec3(kv.Value, "move"), Vec3(kv.Value, "turn"));
+            fit[kv.Name] = (Math.Clamp(s, 0.3f, 3f), Vec3(kv.Value, "move"), Vec3(kv.Value, "turn"), Vec3(kv.Value, "neck_turn"));
           }
         }
       }
@@ -960,16 +960,18 @@ internal static class Picks
   /// it rides the unit's own head joint (not placed over the chest joint: an AdMech or Necron neck is shorter or longer
   /// than a Marine's), sized about that joint, turned ("turn": degrees x, y, z about that joint; Dec 23, the B1 head
   /// pitched forward on the Necron Warrior) and moved (metres, the model's axes) so it sits on the unit's neck. The
+  /// skin's "unturned" joints (Dec 23, the droid heads' neck rods) are sized and moved with it but turned by
+  /// "neck_turn" (zero when missing) instead of "turn", so the rod follows the unit's head joint down into its neck. The
   /// longest key that matches wins ("adm_skimarshal" before "adm"). Null where none matches.
   /// </summary>
-  internal static (float Size, Vector3 Move, Vector3 Turn)? FitOn(string id, string archetype)
+  internal static (float Size, Vector3 Move, Vector3 Turn, Vector3 NeckTurn)? FitOn(string id, string archetype)
   {
     if (archetype == "")
     {
       return null;
     }
     var best = "";
-    (float Size, Vector3 Move, Vector3 Turn)? found = null;
+    (float Size, Vector3 Move, Vector3 Turn, Vector3 NeckTurn)? found = null;
     foreach (var kv in HeadRules(id).FitOn)
     {
       if ((archetype == kv.Key || archetype.StartsWith(kv.Key + "_", StringComparison.Ordinal)) && kv.Key.Length > best.Length)
@@ -995,6 +997,9 @@ internal static class Picks
   /// <summary>Dev bridge "fitturn x y z" (degrees): replaces every fit_on "turn" until "fitturn off", to try a tilt
   /// in game before it goes in part.json.</summary>
   internal static Vector3? FitTurnOverride;
+
+  /// <summary>Dev bridge "fitneck x y z" (degrees): replaces every fit_on "neck_turn" until "fitneck off".</summary>
+  internal static Vector3? FitNeckOverride;
 
   /// <summary>The piece replaces the unit's head or helmet (a full helmet or a head): one at a time.</summary>
   internal static bool Covers(string id) => HeadRules(id).Covers;

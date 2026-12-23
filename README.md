@@ -19,6 +19,17 @@ out of release builds; dev builds embed it and the panel marks those groups "(de
 lists nor puts them on where an earlier zip installed them; their picks stay in `picks.json`, so taking an id off the
 list brings it back as it was.
 
+`release.json` `experimental` (0.4.5) names shipped groups whose paint zones aren't finished on every piece: the
+panel heads them "(Experimental)", and package.ps1 says so in the README.txt and release notes group lists.
+
+`release.json` `optional_files` (0.4.5) maps shipped groups to an optional Nexus Mods file of their own: package.ps1
+leaves them out of the main zip and writes `dist\<zip>-<version>.zip` per group, the group's packs in the same
+`BepInEx\plugins\DoW4.Armoury\parts` layout plus `parts\packs-version-<name>.txt` (no DLL, no README, nothing the main
+zip holds). With none of the group's pieces installed, the panel still shows its heading on the unit types in `units`
+that have the stock part in `replaces`, with a note to download it separately on Nexus Mods. The note is static text:
+the mod checks nothing online. 0.4.5 ships SM2 Pauldrons this way (`DoW4-Armoury-SM2-Pauldrons-<version>.zip`).
+Shipped `part.json` copies lose the study packs' old "LOCAL USE ONLY" notes; the packs on the build PC keep them.
+
 | Group | What | Source of the meshes |
 | --- | --- | --- |
 | DoW4 Helmets | Space Marine helmets and hoods, the helmet crest | Dawn of War IV's models (crest: our own) |
@@ -28,6 +39,9 @@ list brings it back as it was.
 | Cockpit | Sentinel dashboard on the Warsuit, Warsuit pilot in the Scout Sentinel | Dawn of War IV's models |
 | DoW4 Heads | Space Marine heads | Dawn of War IV's models |
 | SM2 CHAPTER HELMETS, SM2 HELMETS | Space Marine 2 helmets | converted from Space Marine 2's models |
+| SM2 HERO HELMETS, SM2 SCOUT HELMETS | Space Marine 2 open hero helmets, sniper helmets, hoods and masks (a DoW4 head goes on under them) | converted from Space Marine 2's models |
+| ZC helmets | Star Wars Zero Company full helmets sized for Space Marines | converted from Star Wars Zero Company's models |
+| SM2 Pauldrons (Experimental) | Space Marine 2 left and right shoulder pads; paint zones not finished on every pad; optional file | converted from Space Marine 2's models |
 
 ## Requirements
 
@@ -40,6 +54,8 @@ list brings it back as it was.
 Extract the release zip into the folder that contains `DawnOfWar4.exe`. The files go to
 `BepInEx\plugins\DoW4.Armoury` (the DLL, `parts\<id>\` per piece, `parts\packs-version.txt`, README.txt, CREDITS.txt).
 Updating: extract the new zip over the old version (your picks stay in `BepInEx\config\DoW4.Armoury`).
+The SM2 pads are an optional file (0.4.5): extract `DoW4-Armoury-SM2-Pauldrons-<version>.zip` into the same folder
+after the main zip. It adds `parts\sm2-pad-*` and `parts\packs-version-SM2-Pauldrons.txt` and replaces nothing.
 
 ## Updates
 
@@ -81,9 +97,10 @@ dotnet build Armoury.csproj -c Release -p:SkipCopyToGame=true
 `package.ps1` builds the Release DLL (no debug information; it stops if the DLL holds a user folder, a GitHub address
 or a Nexus Mods address), collects the packs of the `first_version` groups (by part.json `"group"`, else the same id
 rule as `Panel.GroupOf`) without the `hidden` ones, adds `package\README.txt`, `package\CREDITS.txt` and
-`parts\packs-version.txt`, and writes two zips with their SHA-256 and `dist\release-notes.md`:
+`parts\packs-version.txt`, and writes the zips with their SHA-256 and `dist\release-notes.md`:
 
-- `dist\DoW4-Armoury-<version>.zip` for Nexus Mods: the plugin and the pieces.
+- `dist\DoW4-Armoury-<version>.zip` for Nexus Mods (main file): the plugin and the pieces.
+- One `dist\<zip>-<version>.zip` per `optional_files` group for Nexus Mods (optional file): that group's packs only.
 - `dist\DoW4-Armoury-code-<version>.zip` for GitHub: `DoW4.Armoury.dll` only. GitHub never gets pieces. (Installs of
   0.4.2 fetch it once through the notes' SHA-256 line before 0.4.3 retires their updater: keep that line.)
 
@@ -93,8 +110,9 @@ must match `Plugin.Version`. `release.json` `packs_version` names the release wh
 the new version whenever the pieces change (package.ps1 compares them with `dist\DoW4-Armoury-<packs_version>.zip`
 when that zip is there).
 
-`nexus-upload.ps1` sends the zip to Nexus Mods (API v3): a new version of the main file, or the first file of a new
-mod page.
+`nexus-upload.ps1` sends a zip to Nexus Mods (API v3): a new version of a file, or a new file. `-Category optional`
+(0.4.5) sends an optional file: give `-Zip`, `-Name` and `-Description` (255 characters at most); it leaves the mod's
+version alone and adds no changelog unless `-Changelog` is given.
 
 Steps for a release (the version in the two files above, the changelog in `dist\notes-<version>.md`):
 
@@ -103,6 +121,8 @@ Steps for a release (the version in the two files above, the changelog in `dist\
 git commit -am "DoW4 Armoury <version>"; git push
 gh release create v<version> dist\DoW4-Armoury-code-<version>.zip -F dist\release-notes.md --title "DoW4 Armoury <version>"
 .\nexus-upload.ps1 -ModId 121 -FileId 8673093
+.\nexus-upload.ps1 -ModId 121 -FileId <optional file id, or new the first time> -Category optional -Zip dist\DoW4-Armoury-SM2-Pauldrons-<version>.zip `
+  -Name "DoW4 Armoury - SM2 Pauldrons (Experimental)" -Description "..."
 ```
 
 ## Part packs

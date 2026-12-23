@@ -495,14 +495,24 @@ internal static class Mounts
       // model's axes.
       Vector3 pivot = spec.Bind[0].inverse.GetColumn(3);
       var turn = Picks.FitTurnOverride ?? fo.Turn;
-      var by = Matrix4x4.Translate(pivot + fo.Move) * Matrix4x4.Rotate(Quaternion.Euler(turn)) * Matrix4x4.Scale(Vector3.one * fo.Size)
-        * Matrix4x4.Translate(-pivot);
+      Matrix4x4 By(Vector3 t) => Matrix4x4.Translate(pivot + fo.Move) * Matrix4x4.Rotate(Quaternion.Euler(t))
+        * Matrix4x4.Scale(Vector3.one * fo.Size) * Matrix4x4.Translate(-pivot);
+      var by = By(turn);
+      // Dec 23: the skin's "unturned" joints (a droid's neck rod) take "neck_turn" instead, so they keep running down into
+      // the unit's neck while the head is levelled. They turn on the skin's neck_pivot (where the rod meets the head),
+      // which goes where the turned head takes it, so the rod stays on the head.
+      var neck = Picks.FitNeckOverride ?? fo.NeckTurn;
+      var hasNeck = spec.Unturned.Any(x => x);
+      var np = spec.NeckPivot ?? pivot;
+      var byNeck = Matrix4x4.Translate(by.MultiplyPoint3x4(np)) * Matrix4x4.Rotate(Quaternion.Euler(neck))
+        * Matrix4x4.Scale(Vector3.one * fo.Size) * Matrix4x4.Translate(-np);
       for (var i = 0; i < binds.Length; i++)
       {
-        binds[i] *= by;
+        binds[i] *= i < spec.Unturned.Length && spec.Unturned[i] ? byNeck : by;
       }
       fitted += FormattableString.Invariant($", fitted for {arche} at {fo.Size:0.00} moved ({fo.Move.x:0.000}, {fo.Move.y:0.000}, {fo.Move.z:0.000})")
-        + (turn != Vector3.zero ? FormattableString.Invariant($" turned ({turn.x:0}, {turn.y:0}, {turn.z:0})") : "");
+        + (turn != Vector3.zero ? FormattableString.Invariant($" turned ({turn.x:0}, {turn.y:0}, {turn.z:0})") : "")
+        + (hasNeck ? FormattableString.Invariant($" neck turned ({neck.x:0}, {neck.y:0}, {neck.z:0})") : "");
     }
     var lod = pack.Lod0;
     var weights = new BoneWeight[lod.Vertices];
@@ -1103,6 +1113,58 @@ internal static class Mounts
     return null;
   }
 
+  /// <summary>Dec 23 (Andreas, droid heads on Necrons: "B2 and all droids need more zones"; one style covered the shell,
+  /// the face and the neck rod): StandIn sends several of a piece's zones to one type of the army (a Necron has no
+  /// painted metal: painted_metal_1 took metal_1, which the piece's bare metal_1 already had). "on" (default): a zone
+  /// whose stand-in another zone of the piece already took gets a type of its own, one the unit on show wears that no
+  /// zone of the piece has (same family as its stand-in first: metal, bronze, gun metal, cable, rubber, leather, cloth;
+  /// never glass, energy or skin), while there is one. "off": as 0.4.4. Dev bridge "spread on|off" (mount again after).</summary>
+  internal static string SpreadMode = "on";
+
+  static readonly string[] SpreadFamilies = { "metal", "bronze", "gun_metal", "painted_metal", "cable", "rubber", "leather", "cloth" };
+
+  static string FamilyOf(string name)
+  {
+    var cut = name.TrimEnd('0', '1', '2', '3', '4', '5', '6', '7', '8', '9');
+    return cut.EndsWith('_') ? cut[..^1] : name;
+  }
+
+  /// <summary>The piece's zones that went to a stand-in (stood, in pack order: the first keeps a shared stand-in) spread
+  /// over the unit's free types (SpreadMode). Changes remap in place.</summary>
+  static void Spread(Pack pack, string[] names, Dictionary<string, string> remap, List<string> stood)
+  {
+    var used = PartNumbers.Used();
+    var taken = new HashSet<string>();
+    foreach (var mat in pack.Materials)
+    {
+      var now = remap.TryGetValue(mat, out var to) ? to : mat;
+      if (now != "" && !stood.Contains(mat))
+      {
+        taken.Add(now);
+      }
+    }
+    var free = Enumerable.Range(0, Math.Min(names.Length, used.Length))
+      .Where(k => used[k] != 0 && names[k] is { Length: > 0 } n && !taken.Contains(n) && SpreadFamilies.Contains(FamilyOf(n)))
+      .Select(k => names[k]).ToList();
+    foreach (var mat in stood)
+    {
+      var s = remap[mat];
+      if (taken.Add(s))
+      {
+        free.Remove(s);
+        continue;
+      }
+      var pick = free.FirstOrDefault(n => FamilyOf(n) == FamilyOf(s)) ?? free.FirstOrDefault();
+      if (pick == null)
+      {
+        continue;
+      }
+      remap[mat] = pick;
+      taken.Add(pick);
+      free.Remove(pick);
+    }
+  }
+
   /// <summary>The piece's object with its meshes and a copy of the body's material, not yet placed.</summary>
   static Mounted Create(Pack pack, Transform model, Transform bone, string mountName, string paintAs, string[] names)
   {
@@ -1113,13 +1175,19 @@ internal static class Mounts
     // Dec 23: a material type the unit's army doesn't have (a droid head's painted metal on a Necron) takes the nearest
     // one it has (StandIn) instead of the library's first. Only on armies without "misc" (Skitarii, Necrons): where the
     // library has it, unknown names keep going to misc as before, so no piece made so far changes colour.
+    var stood = new List<string>();
     foreach (var mat in Array.IndexOf(names, "misc") < 0 ? pack.Materials : Array.Empty<string>())
     {
       var now = remap.TryGetValue(mat, out var to) ? to : mat;
       if (now != "" && Array.IndexOf(names, now) < 0 && StandIn(now, names) is { } s)
       {
         remap[mat] = s;
+        stood.Add(mat);
       }
+    }
+    if (stood.Count > 0 && SpreadMode == "on")
+    {
+      Spread(pack, names, remap, stood);
     }
     m.Remap = remap.Count > 0 ? remap : null;
     (m.RenderMesh, m.BakeMesh, m.TrianglesPerType) = pack.Meshes(names, m.Remap);

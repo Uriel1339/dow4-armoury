@@ -39,7 +39,7 @@ namespace DoW4.Armoury;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.armoury";
-  public const string Version = "0.4.4";
+  public const string Version = "0.4.5";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -641,6 +641,15 @@ internal static class Bridge
       case "posprobe":
         // posprobe: binds made, each piece's bake mesh and position map, what "_PositionTexture" holds (BakeSpace.Probe)
         return BakeSpace.Probe();
+      case "spread":
+        // spread [on|off]: zones of a piece that share a stand-in type (armies without misc) get free types of the unit
+        // (Mounts.SpreadMode; put the piece on again); lists each piece's zone -> type
+        if (a.Length > 1 && a[1] is "on" or "off")
+        {
+          Mounts.SpreadMode = a[1];
+        }
+        return $"spread {Mounts.SpreadMode}\n" + string.Join("\n", Mounts.List.Where(x => x.Alive).Select(x =>
+          $"{x.Pack.Id}: " + string.Join(" ", x.Pack.Materials.Select(z => $"{z}->{(x.Remap != null && x.Remap.TryGetValue(z, out var t) ? t : z)}"))));
       case "fitturn":
         // fitturn x y z | off: degrees that replace every fit_on "turn" (heads on other armies); put the head on again
         if (a.Length > 3)
@@ -652,6 +661,17 @@ internal static class Bridge
           Picks.FitTurnOverride = null;
         }
         return $"fit turn override {(Picks.FitTurnOverride is { } ft ? FormattableString.Invariant($"({ft.x:0}, {ft.y:0}, {ft.z:0})") : "off")}";
+      case "fitneck":
+        // fitneck x y z | off: degrees that replace every fit_on "neck_turn" (droid neck rods); put the head on again
+        if (a.Length > 3)
+        {
+          Picks.FitNeckOverride = new Vector3(F(a, 1), F(a, 2), F(a, 3));
+        }
+        else if (a.Length > 1 && a[1] == "off")
+        {
+          Picks.FitNeckOverride = null;
+        }
+        return $"fit neck override {(Picks.FitNeckOverride is { } fn ? FormattableString.Invariant($"({fn.x:0}, {fn.y:0}, {fn.z:0})") : "off")}";
       default:
         return "commands: panel, press <button>, packs, load <id>, mount <id> [mount], unmount, offset x y z, turn x y z, scale s, bodypart n, bake [a|b], plain, hide, info, regions; "
           + "placing [on|off], bones [on|off], hit x y, placeat x y, placebone <bone|mount> [dx dy], aim <bone|mount>, check, bonemap, view, pose; "
