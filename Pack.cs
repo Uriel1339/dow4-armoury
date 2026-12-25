@@ -914,6 +914,9 @@ internal sealed class Pack
 
   /// <summary>The wear map (APmaskA) and the position map (APnuv): they don't depend on the part numbers. Shared by
   /// every mount of the piece.</summary>
+  /// <summary>The wear map's bytes (APmaskA, RGBA, row 0 at the bottom; dev bridge "fxset").</summary>
+  internal byte[] FxBytes => _fx;
+
   internal (Texture2D Effect, Texture2D MeshData) SurfaceMaps() =>
     (Shared(ref _fxTex, "APmaskA", _fx, true), Shared(ref _nuvTex, "APnuv", _nuv, true));
 

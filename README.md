@@ -76,6 +76,17 @@ show, click it again to pick it for the controls (move, turn, size, mirror, colo
 groups with a piece for the unit on show are listed. Picks are kept per scheme and unit type in
 `BepInEx\config\DoW4.Armoury\picks.json`.
 
+"Apply clicks to" (0.4.6) picks which models of the unit a click changes: This model (the default: the variant
+on show), Troopers, Sergeants or Whole unit (Troopers and Sergeants show when the unit has both). Putting a piece on,
+taking it off and the controls then go to every model in that choice; a piece that takes the place of another one
+there takes it off. "Copy this piece as it is" puts the picked piece, with its place, size and colours, on the other
+models of the choice. The choice goes back to This model when another unit type is shown.
+
+Pieces are lit like the unit (0.4.6: its renderer's rendering layers and light probes; before, the Painter's
+key lights missed them), and a painted piece's wear map takes the value proportions of the unit part it takes its
+paint from, so the scheme's dirt and wear layers cover it as they cover the unit (`WearMatch` in Bake.cs: edge wear
+by the piece's edges, dirt and grime by its ambient occlusion).
+
 Settings (`BepInEx\config\com.dow4painter.armoury.cfg`): `[General] Enabled`, `[Panel] Left` and `Bottom`.
 `[Dev] Bridge` (off) runs test commands from `BepInEx\config\DoW4.Armoury\dev-cmd.txt`; it is for development only.
 
@@ -130,6 +141,8 @@ gh release create v<version> dist\DoW4-Armoury-code-<version>.zip -F dist\releas
 One folder per piece in `BepInEx\plugins\DoW4.Armoury\parts\<id>\`: `part.json` (name, group, mounts, the unit types
 it goes on, what it replaces or hides, skinning), `LOD0.glb` to `LOD5.glb`, and the maps `materials.png`,
 `normal.png`, `ao.png`, `curvature.png` (and `albedo.png` for heads). The folder name is the piece's id.
+`"two_sided": true` marks a pack whose second half of triangles is the first half turned round (back faces: hoods
+and cloth that show from both sides; the build PC's two_sided.py makes them, skin weights kept).
 
 ## Permissions
 

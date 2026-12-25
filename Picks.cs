@@ -33,6 +33,13 @@ internal sealed class Pick
   public string? Under { get; set; }
 
   internal bool Custom => Mount == Mounts.Custom && !string.IsNullOrEmpty(Bone);
+
+  /// <summary>A copy of its own (arrays too), for another variant's list (Picks.Spread).</summary>
+  internal Pick Copy() => new()
+  {
+    Pack = Pack, Mount = Mount, Offset = (float[])Offset.Clone(), Turn = (float[])Turn.Clone(), Scale = Scale, PaintAs = PaintAs,
+    Bone = Bone, At = (float[]?)At?.Clone(), Rot = (float[]?)Rot?.Clone(), N = N, Mirror = Mirror, Under = Under,
+  };
 }
 
 /// <summary>
@@ -627,6 +634,167 @@ internal static class Picks
   /// <summary>The unit type's key of a variant's key (the picks a variant without its own uses).</summary>
   static string UnitOf(string key) => key.Count(c => c == '|') >= 2 ? key[..key.LastIndexOf('|')] : key;
 
+  /// <summary>
+  /// Dec 24 (SW.RC: a helmet for an Intercessor squad took nine picks, one per model): where putting a piece on, taking
+  /// it off, moving, turning, sizing, mirroring, placing and colouring it go. The model on show always; with Troopers,
+  /// Sergeants or Whole unit also the unit's other variants of that kind (the Painter's sub models; a sergeant's has
+  /// "sgt" in its name, e.g. spm_intercessorsgt_boltrifle_None_6), each in its own picks list. Back to This model when
+  /// another unit type comes on show.
+  /// </summary>
+  internal enum Scope { Model, Troopers, Sergeants, Unit }
+
+  internal static Scope Reach = Scope.Model;
+  static string _reachUnit = "";
+
+  static readonly System.Text.RegularExpressions.Regex SergeantName = new("sgt(_|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+  /// <summary>A sergeant's variant (its sub model's name).</summary>
+  internal static bool IsSergeant(string variant) => SergeantName.IsMatch(variant);
+
+  static string _variantsOf = "";
+  static string[] _variants = Array.Empty<string>();
+
+  /// <summary>The variants of the unit on show: the Painter's sub model options (AvailableSubModels, named as
+  /// SelectedSubModel has them, e.g. spm_intercessor_boltrifle_None_0; its archetype map's ModelIdentifier lacks the
+  /// "_None_0"), in its order; empty when it has none. Read again when the unit or its option count changes.</summary>
+  internal static string[] Variants()
+  {
+    var archetype = Archetype();
+    var o = new List<string>();
+    try
+    {
+      var subs = PainterHooks.Painter?.AvailableSubModels;
+      if (subs != null && archetype == _variantsOf && subs.Count == _variants.Length)
+      {
+        return _variants;
+      }
+      for (var i = 0; subs != null && i < subs.Count; i++)
+      {
+        if (subs[i] is { } id && Share.VariantName.IsMatch(id) && !o.Contains(id))
+        {
+          o.Add(id);
+        }
+      }
+    }
+    catch (Exception e)
+    {
+      if (Told.Add("variants|" + archetype))
+      {
+        Plugin.Logger.LogInfo($"Armoury: variants of {archetype} not read: {e.Message}");
+      }
+    }
+    _variantsOf = archetype;
+    _variants = o.ToArray();
+    return _variants;
+  }
+
+  /// <summary>The other variants' keys the scope reaches (never the one on show).</summary>
+  static List<string> Reached()
+  {
+    if (Reach == Scope.Model || Key.Count(c => c == '|') < 2)
+    {
+      return new List<string>();
+    }
+    var unit = UnitOf(Key);
+    var here = Key[(unit.Length + 1)..];
+    return Variants().Where(v => v != here && (Reach == Scope.Unit || IsSergeant(v) == (Reach == Scope.Sergeants)))
+      .Select(v => unit + "|" + v).ToList();
+  }
+
+  /// <summary>How many other models the scope reaches now (the panel's note).</summary>
+  internal static int ReachedCount() => Reached().Count;
+
+  /// <summary>The picks a variant shows: its own, else its unit type's; null when none.</summary>
+  static List<Pick>? Shown(string key) => All.TryGetValue(key, out var own) ? own : All.TryGetValue(UnitOf(key), out var unit) ? unit : null;
+
+  /// <summary>A variant's own picks list to change, made from its unit type's (what it showed) when it had none.</summary>
+  static List<Pick> OwnList(string key)
+  {
+    if (All.TryGetValue(key, out var list))
+    {
+      return list;
+    }
+    list = All.TryGetValue(UnitOf(key), out var unit) ? unit.Select(p => p.Copy()).ToList() : new List<Pick>();
+    All[key] = list;
+    return list;
+  }
+
+  /// <summary>A copy of the pick on every variant the scope reaches: in place of the same piece there, else in place of
+  /// what it would take off there (Slots, as on the model on show), with the head that came with it (an open helmet).
+  /// The caller saves.</summary>
+  static void Spread(Pick pick)
+  {
+    var keys = Reached();
+    if (keys.Count == 0)
+    {
+      return;
+    }
+    var heads = OnShow.Values.Concat(Pending).Where(p => p.Under == pick.Pack).ToList();
+    foreach (var key in keys)
+    {
+      var list = OwnList(key);
+      var at = list.FindIndex(p => p.Pack == pick.Pack);
+      if (at >= 0)
+      {
+        list[at] = pick.Copy();
+        continue;
+      }
+      var gone = Slots.Rivals(pick.Pack, pick.Mount, list.Select(p => (p.Pack, p))).Select(r => r.Id).ToHashSet();
+      list.RemoveAll(p => gone.Contains(p.Pack) || p.Under != null && gone.Contains(p.Under));
+      if (Covers(pick.Pack))
+      {
+        list.RemoveAll(p => p.Pack != pick.Pack && Panel.Hidden.Contains(p.Pack) && Covers(p.Pack));
+      }
+      list.Add(pick.Copy());
+      foreach (var head in heads)
+      {
+        if (!list.Any(p => Slots.IsHead(p.Pack)))
+        {
+          list.Add(head.Copy());
+        }
+      }
+    }
+    Plugin.Logger.LogInfo($"Armoury: {pick.Pack} also on {keys.Count} other model(s) of {UnitOf(Key)} ({Reach})");
+  }
+
+  /// <summary>A piece (and the head that came with it) off every variant the scope reaches. The caller saves.</summary>
+  static void SpreadOff(string packId)
+  {
+    var keys = Reached();
+    var n = 0;
+    foreach (var key in keys)
+    {
+      if (Shown(key) is not { } shown || !shown.Any(p => p.Pack == packId || p.Under == packId))
+      {
+        continue;
+      }
+      var list = OwnList(key);
+      list.RemoveAll(p => p.Pack == packId || p.Under == packId);
+      if (list.Count == 0 && !All.ContainsKey(UnitOf(key)))
+      {
+        All.Remove(key);
+      }
+      n++;
+    }
+    if (n > 0)
+    {
+      Plugin.Logger.LogInfo($"Armoury: {packId} also off {n} other model(s) of {UnitOf(Key)} ({Reach})");
+    }
+  }
+
+  /// <summary>The panel's "Copy to": the piece as it is on the model on show, onto the models the scope reaches.</summary>
+  internal static int SpreadNow(string packId)
+  {
+    if (!OnShow.TryGetValue(packId, out var pick))
+    {
+      return 0;
+    }
+    var n = Reached().Count;
+    Spread(pick);
+    Save();
+    return n;
+  }
+
   /// <summary>Twice a second in the Painter: another unit or scheme puts its own pieces on. True when they changed.</summary>
   internal static bool Follow()
   {
@@ -644,6 +812,12 @@ internal static class Picks
     }
     Key = key;
     _model = model.Pointer;
+    if (UnitOf(key) != _reachUnit)
+    {
+      // another unit type (or scheme): bulk picks back to the model on show
+      _reachUnit = UnitOf(key);
+      Reach = Scope.Model;
+    }
     foreach (var m in Mounts.List.ToArray())
     {
       Mounts.Remove(m);
@@ -787,8 +961,9 @@ internal static class Picks
 
   internal static Mounted? Find(string packId) => Mounts.List.LastOrDefault(m => m.Pack.Id == packId);
 
-  /// <summary>Takes a piece off (and out of the pair's picks).</summary>
-  internal static void TakeOff(string packId)
+  /// <summary>Takes a piece off (and out of the pair's picks); with a bulk scope off the models it reaches too
+  /// (spread false: a piece another one took the place of, which Spread handles there).</summary>
+  internal static void TakeOff(string packId, bool spread = true)
   {
     if (Find(packId) is { } m)
     {
@@ -805,6 +980,10 @@ internal static class Picks
       OnShow.Remove(head);
     }
     Pending.RemoveAll(p => p.Under == packId);
+    if (spread)
+    {
+      SpreadOff(packId);
+    }
     Save();
   }
 
@@ -836,7 +1015,7 @@ internal static class Picks
         continue;
       }
       names.Add($"{Meta(other).Name} ({why})");
-      TakeOff(other);
+      TakeOff(other, false);
     }
     // 0.4.3: a kept pick of a held-back helmet (Panel.Hidden) gives way to a helmet put on, or both would come back on
     // one head.
@@ -855,6 +1034,11 @@ internal static class Picks
     if (Slots.NeedsHead(packId) != null)
     {
       EnsureHeads();
+    }
+    if (Reach != Scope.Model && OnShow.TryGetValue(packId, out var put))
+    {
+      Spread(put);
+      Save();
     }
     return m;
   }
@@ -1047,6 +1231,7 @@ internal static class Picks
         pick.At = null;
         pick.Rot = null;
       }
+      Spread(pick);
     }
     Save();
   }
@@ -1082,6 +1267,7 @@ internal static class Picks
     pick.PaintAs = paintAs;
     Mounts.Remove(m);
     var again = Put(pick);
+    Spread(pick);
     Save();
     return again;
   }

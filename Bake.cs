@@ -93,7 +93,18 @@ internal static class Bake
       // went on it): the new bake read the disposed textures and came out black.
       OwnLook(m);
       // The piece's own, shared by its mounts (Pack.SurfaceMaps): not in Owned.
+      var oldFx = m.FxTex;
       (m.FxTex, m.NuvTex) = m.Pack.SurfaceMaps();
+      if (oldFx != null && oldFx != m.FxTex && m.Owned.Remove(oldFx) && !oldFx.WasCollected)
+      {
+        Object.Destroy(oldFx);
+      }
+      // Dec 24: its wear map in the value proportions of the unit pairs it takes its paint from (WearMatch; in Owned).
+      if (WearMatch.For(m, src) is { } matched)
+      {
+        m.FxTex = matched;
+        m.Owned.Add(matched);
+      }
       if (m.IdTex != null)
       {
         m.Owned.Remove(m.IdTex);
@@ -249,5 +260,293 @@ internal static class Bake
     m.Look.SetTexture("_BaseColorMap", baseColor);
     m.Look.SetTexture("_MaskMap", mask);
     m.Look.SetTexture("_NormalMap", normal);
+  }
+}
+
+/// <summary>
+/// Dec 24 (SW.RC: SM2 helmets came out darker and greyer than the stock helmet on the Space Wolves scheme; the
+/// Armoury's DoW4 helmets too): the scheme's layers paint by the wear map's channels (APmaskA; each layer reads one
+/// channel through a threshold and contrast), and a piece's map (Pack.SurfaceMaps, made from its curvature and normals)
+/// holds other values than the unit's authored one, so the layers covered other shares of it. With the unit pair's mean
+/// values on every texel the Mk VIII's painted metal still baked 15% darker (bridge "fxset"/"colourcheck"). Each material
+/// of a piece now takes, channel by channel, the value distribution of the unit pair it takes its paint from (histogram
+/// matching), in the unit's proportions; which texels take the high values is set per channel (Modes). The unit's maps
+/// are read once per model from its first baker. Pieces read from the game's own models (GameParts) keep their
+/// authored maps.
+/// </summary>
+internal static class WearMatch
+{
+  /// <summary>Fewer unit texels than this for a pair (at the map's full size): not matched to it.</summary>
+  const int MinTexels = 256;
+
+  /// <summary>MinTexels in the samples read (Load).</summary>
+  static int _min = MinTexels;
+
+  /// <summary>How each channel (R, G, B, A) is matched. 'm': by the piece's own value (its order kept: R, edge wear, sits
+  /// on its edges). 'o': ranked by the piece's ambient occlusion, the most hidden texels taking the unit's highest values.
+  /// 'n': ranked by a fixed noise (the unit's values spread evenly). '-': kept as made. Dec 24 in game: all four by the
+  /// piece's own value darkened the tops of SM2 helmets to brown (the made map's G and B rise with the up-facing normal,
+  /// so the unit's highest dirt and grime values all went on top). Compared on the Mk VIII (Ultramarines, then the Space
+  /// Wolves scheme): "moo-" came out as the stock helmet; "mo--" and "mon-" greyer, "mm--" a black top. A (dust, a
+  /// faint layer) stays as made. Dev bridge "wearmatch".</summary>
+  internal static string Modes = "moo-";
+
+  static IntPtr _for;
+  static readonly Dictionary<int, int[]> Unit = new();
+  static readonly HashSet<string> Told = new();
+
+  /// <summary>A texture's texels (row 0 at the bottom) through a temporary render texture, at w x h (point: sampled
+  /// without blending, for part numbers), copied out of the interop array in one go.</summary>
+  internal static Color32[] Read(Texture tex, int w, int h, bool srgb, bool point = false)
+  {
+    var rt = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, srgb ? RenderTextureReadWrite.sRGB : RenderTextureReadWrite.Linear);
+    var before = RenderTexture.active;
+    var filter = tex.filterMode;
+    Texture2D? read = null;
+    try
+    {
+      if (point)
+      {
+        tex.filterMode = FilterMode.Point;
+      }
+      Graphics.Blit(tex, rt);
+      tex.filterMode = filter;
+      RenderTexture.active = rt;
+      read = new Texture2D(w, h, TextureFormat.RGBA32, false, !srgb);
+      read.ReadPixels(new Rect(0, 0, w, h), 0, 0, false);
+      read.Apply(false);
+      return read.GetPixels32().AsSpan().ToArray();
+    }
+    finally
+    {
+      tex.filterMode = filter;
+      RenderTexture.active = before;
+      RenderTexture.ReleaseTemporary(rt);
+      if (read != null)
+      {
+        Object.Destroy(read);
+      }
+    }
+  }
+
+  /// <summary>The unit's wear map histograms per (part, material type) pair, read when the model data changed.</summary>
+  static bool Load(ArmyPainterModelBakerScope src)
+  {
+    var md = src._modelData;
+    var id = md?._regionMaskTexture;
+    var fx = md?._effectMaskTexture;
+    if (md == null || id == null || fx == null)
+    {
+      return false;
+    }
+    if (_for == fx.Pointer && Unit.Count > 0)
+    {
+      return true;
+    }
+    Unit.Clear();
+    _for = IntPtr.Zero;
+    var clock = System.Diagnostics.Stopwatch.StartNew();
+    // Dec 24 in game: both maps read at full size took 600 ms on the Intercessor (4096x2048) and 1.3 s on the Company
+    // Master (4096x4096), nearly all of it the readback. At most 1024 texels a side, point sampled (part numbers don't
+    // blend): the proportions stay; a pair needs as many samples as 256 full-size texels make there (at least 16).
+    int fw = id.width, fh = id.height;
+    var scale = Math.Min(1f, 1024f / Math.Max(fw, fh));
+    int w = Math.Max(1, (int)(fw * scale)), h = Math.Max(1, (int)(fh * scale));
+    var ids = Read(id, w, h, false, true);
+    var fxs = Read(fx, w, h, false, true);
+    _min = Math.Max(16, (int)(MinTexels * (double)w * h / ((double)fw * fh)));
+    var read = clock.ElapsedMilliseconds;
+    for (var t = 0; t < ids.Length; t++)
+    {
+      var c = ids[t];
+      if (c.a < 128)
+      {
+        continue;
+      }
+      var key = ((c.r * 31 + 127) / 255) * 32 + (c.g * 31 + 127) / 255;
+      if (!Unit.TryGetValue(key, out var hist))
+      {
+        Unit[key] = hist = new int[1024];
+      }
+      var f = fxs[t];
+      hist[f.r]++;
+      hist[256 + f.g]++;
+      hist[512 + f.b]++;
+      hist[768 + f.a]++;
+    }
+    _for = fx.Pointer;
+    Plugin.Logger.LogInfo($"Armoury: unit wear map read for matching ({md.name}, {fw}x{fh} read at {w}x{h}, {Unit.Count} pairs, {read} ms reading, {clock.ElapsedMilliseconds} ms in all)");
+    return true;
+  }
+
+  static int Count(int[] hist)
+  {
+    var n = 0;
+    for (var v = 0; v < 256; v++)
+    {
+      n += hist[v];
+    }
+    return n;
+  }
+
+  /// <summary>The unit pair a material's histogram comes from: the pair it takes its paint from, else the part under
+  /// the piece, else the unit's biggest pair of that material type (a piece painted on its own number).</summary>
+  static int[]? Source(Mounted m, int k)
+  {
+    var b = k < m.BodyOf.Length ? m.BodyOf[k] : -1;
+    if (b >= 0 && Unit.TryGetValue(b * 32 + k, out var h) && Count(h) >= _min)
+    {
+      return h;
+    }
+    if (m.Native >= 0 && Unit.TryGetValue(m.Native * 32 + k, out h) && Count(h) >= _min)
+    {
+      return h;
+    }
+    int[]? best = null;
+    var most = _min - 1;
+    foreach (var (key, hist) in Unit)
+    {
+      if (key % 32 == k && Count(hist) is var n && n > most)
+      {
+        most = n;
+        best = hist;
+      }
+    }
+    return best;
+  }
+
+  /// <summary>Texels in rising order: by occlusion (255 - ambient occlusion, the most hidden last), ties and the noise
+  /// order broken by a fixed hash of the texel, so the same piece always comes out the same.</summary>
+  static int[] Ranked(List<int> texels, byte[]? ao)
+  {
+    var keys = new long[texels.Count];
+    var idx = texels.ToArray();
+    for (var i = 0; i < idx.Length; i++)
+    {
+      var hsh = unchecked((uint)idx[i] * 2654435761u);
+      hsh ^= hsh >> 15;
+      keys[i] = ((long)(ao != null ? 255 - ao[idx[i]] : 0) << 32) | hsh;
+    }
+    Array.Sort(keys, idx);
+    return idx;
+  }
+
+  /// <summary>The piece's wear map matched to the unit (a new texture for the mount to own); null when off, a game part,
+  /// or nothing matched.</summary>
+  internal static Texture2D? For(Mounted m, ArmyPainterModelBakerScope src)
+  {
+    var p = m.Pack;
+    if (!Mounts.LookFix || GameParts.Owns(p.Id) || p.FxBytes.Length != p.Size * p.Size * 4 || p.Mat.Length != p.Size * p.Size)
+    {
+      return null;
+    }
+    try
+    {
+      if (!Load(src))
+      {
+        return null;
+      }
+      var modes = Modes.Length == 4 ? Modes : "moo-";
+      if (modes == "----")
+      {
+        return null;
+      }
+      var px = (byte[])p.FxBytes.Clone();
+      var ao = p.Ao.Length == p.Mat.Length ? p.Ao : null;
+      var matched = new List<string>();
+      var mine = new int[1024];
+      var lut = new byte[1024];
+      var texels = new List<int>();
+      for (var j = 0; j < p.Materials.Length; j++)
+      {
+        var name = p.Materials[j];
+        var asName = m.Remap != null && m.Remap.TryGetValue(name, out var to) ? to : name;
+        var k = Array.IndexOf(m.TypeNames, asName);
+        if (k < 0 || Source(m, k) is not { } unit)
+        {
+          continue;
+        }
+        Array.Clear(mine, 0, mine.Length);
+        texels.Clear();
+        for (var t = 0; t < p.Mat.Length; t++)
+        {
+          if (p.Mat[t] != j + 1)
+          {
+            continue;
+          }
+          texels.Add(t);
+          mine[px[t * 4]]++;
+          mine[256 + px[t * 4 + 1]]++;
+          mine[512 + px[t * 4 + 2]]++;
+          mine[768 + px[t * 4 + 3]]++;
+        }
+        var n = texels.Count;
+        if (n == 0)
+        {
+          continue;
+        }
+        var total = (double)Count(unit);
+        int[]? byAo = null, byNoise = null;
+        for (var c = 0; c < 4; c++)
+        {
+          var mode = modes[c] == 'o' && ao == null ? 'n' : modes[c];
+          if (mode == 'm')
+          {
+            // each piece value goes to the unit value at the same place in its distribution (the middle of its own run)
+            double below = 0, ub = 0;
+            var u = 0;
+            for (var v = 0; v < 256; v++)
+            {
+              var mid = (below + mine[c * 256 + v] / 2.0) / n;
+              below += mine[c * 256 + v];
+              while (u < 255 && (ub + unit[c * 256 + u]) / total < mid)
+              {
+                ub += unit[c * 256 + u];
+                u++;
+              }
+              lut[c * 256 + v] = (byte)u;
+            }
+            foreach (var t in texels)
+            {
+              px[t * 4 + c] = lut[c * 256 + px[t * 4 + c]];
+            }
+          }
+          else if (mode is 'o' or 'n')
+          {
+            // the piece's texels in rank order take the unit's values in rising order
+            var order = mode == 'o' ? byAo ??= Ranked(texels, ao) : byNoise ??= Ranked(texels, null);
+            double ub = 0;
+            var u = 0;
+            for (var r = 0; r < n; r++)
+            {
+              var q = (r + 0.5) / n;
+              while (u < 255 && (ub + unit[c * 256 + u]) / total < q)
+              {
+                ub += unit[c * 256 + u];
+                u++;
+              }
+              px[order[r] * 4 + c] = (byte)u;
+            }
+          }
+        }
+        matched.Add(name);
+      }
+      if (matched.Count == 0)
+      {
+        return null;
+      }
+      var tex = new Texture2D(p.Size, p.Size, TextureFormat.RGBA32, false, true) { name = $"Armoury_{p.Id}_APmaskA_matched", wrapMode = TextureWrapMode.Clamp };
+      tex.LoadRawTextureData((Il2CppStructArray<byte>)px);
+      tex.Apply(false, false);
+      return tex;
+    }
+    catch (Exception e)
+    {
+      if (Told.Add(p.Id))
+      {
+        Plugin.Logger.LogInfo($"Armoury: {p.Id}: wear map kept as made ({e.Message})");
+      }
+      return null;
+    }
   }
 }

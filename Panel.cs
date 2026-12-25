@@ -451,6 +451,7 @@ internal static class Panel
       Wrap(_body, any ? "No piece fits this unit." : "No pieces yet: they go in BepInEx/plugins/DoW4.Armoury/parts.", Muted);
       return;
     }
+    ReachRow();
     if (_query != "")
     {
       Found(ids);
@@ -575,6 +576,16 @@ internal static class Panel
     Label(size, $"{m.Scale * 100:0}%", 14, TextColor).alignment = TextAlignmentOptions.Center;
     Btn(size, "Reset", () => Reset(m), 0, true, "Reset");
     Btn(size, "Remove", () => Toggle(pack.Id, true), 80, true, "Remove");
+    if (Picks.Reach != Picks.Scope.Model && Picks.ReachedCount() is var others && others > 0)
+    {
+      // Dec 24: a piece set up on one model before the scope was chosen goes onto the others as it is
+      var copy = Row(_body, 28);
+      Btn(copy, $"Copy this piece as it is to the {others} other model{(others == 1 ? "" : "s")}", () =>
+      {
+        Picks.SpreadNow(pack.Id);
+        Fill();
+      }, 0, true, "Copy to scope");
+    }
     // Dec 19 (Discord): the Warsuit pilot helmet's targeting module over the other eye; any piece mirrors left to right.
     var flip = Row(_body, 28);
     var fl = Label(flip, "Side", 13, Muted);
@@ -607,6 +618,48 @@ internal static class Panel
       }
       Wrap(_body, $"This unit's scheme has no colour for {string.Join(", ", unpainted.Select(Nice))}. Click one to try the scheme's painted colours on it, or keep the piece's own."
         + string.Concat(m.ClothHow.Select(kv => $" {Cap(Nice(kv.Key))} on auto: {kv.Value}.")), Muted);
+    }
+  }
+
+  /// <summary>
+  /// Dec 24 (SW.RC: a helmet for an Intercessor squad took nine picks): which of the unit's models the next clicks
+  /// change (Picks.Reach): the one on show, its troopers, its sergeants or all of them. Shown on units with more than one
+  /// variant; Troopers and Sergeants only on units that have both.
+  /// </summary>
+  static void ReachRow()
+  {
+    var variants = Picks.Variants();
+    if (variants.Length < 2)
+    {
+      return;
+    }
+    var sergeants = variants.Count(Picks.IsSergeant);
+    var both = sergeants > 0 && sergeants < variants.Length;
+    if (!both && Picks.Reach is Picks.Scope.Troopers or Picks.Scope.Sergeants)
+    {
+      Picks.Reach = Picks.Scope.Model;
+    }
+    // the buttons get the whole width ("Whole unit" was cut short beside a label)
+    Label(Row(_body!, 18), "Apply clicks to", 13, Muted);
+    var row = Row(_body!, 28);
+    foreach (var (scope, label) in new[] { (Picks.Scope.Model, "This model"), (Picks.Scope.Troopers, "Troopers"), (Picks.Scope.Sergeants, "Sergeants"), (Picks.Scope.Unit, "Whole unit") })
+    {
+      if (!both && scope is Picks.Scope.Troopers or Picks.Scope.Sergeants)
+      {
+        continue;
+      }
+      var s = scope;
+      Btn(row, label, () =>
+      {
+        Picks.Reach = s;
+        Fill();
+      }, 0, true, "Scope " + s).Label.color = Picks.Reach == s ? Gold : TextColor;
+    }
+    if (Picks.Reach != Picks.Scope.Model)
+    {
+      var n = Picks.ReachedCount();
+      var who = Picks.Reach switch { Picks.Scope.Troopers => "trooper", Picks.Scope.Sergeants => "sergeant", _ => "" };
+      Wrap(_body!, $"Pieces put on or taken off here, and the controls below, also change the {n} other {who}{(who == "" ? "model" : "")}{(n == 1 ? "" : "s")} of this unit.", Gold);
     }
   }
 

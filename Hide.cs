@@ -1086,6 +1086,8 @@ internal static class Hide
         var mr = go.AddComponent<MeshRenderer>();
         mr.sharedMaterials = r.sharedMaterials;
         mr.shadowCastingMode = ShadowCastingMode.Off;
+        // Dec 24: lit as the renderer it draws for (the Painter's units are on a rendering layer of their own)
+        Mounts.LightLike(mr, r);
         var cp = new Copy { R = r, On = mesh, Was = r.shadowCastingMode, Go = go, Mr = mr, Mesh = drawn, Temp = posed };
         Copies.Add(cp);
         r.shadowCastingMode = ShadowCastingMode.ShadowsOnly;

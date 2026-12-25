@@ -1204,8 +1204,9 @@ internal static class Mounts
       m.Go.AddComponent<MeshFilter>().sharedMesh = m.RenderMesh;
       m.Renderer = m.Go.AddComponent<MeshRenderer>();
     }
-    // The body's own material, copied, with the piece's base textures: the game's shader draws it like the unit.
     var body = model.GetComponentInChildren<SkinnedMeshRenderer>();
+    LightLike(m.Renderer, body);
+    // The body's own material, copied, with the piece's base textures: the game's shader draws it like the unit.
     m.Look = body != null && body.sharedMaterial != null ? new Material(body.sharedMaterial) : new Material(Shader.Find("HDRP/Lit"));
     m.Look.name = "Armoury_" + pack.Id;
     // The piece's own textures, shared by its mounts (Pack.BaseTextures): not in Owned.
@@ -1220,6 +1221,33 @@ internal static class Mounts
     Cutout.Sync(m);
     return m;
   }
+
+  /// <summary>
+  /// Dec 24 (SW.RC: SM2 helmets darker and flatter than the stock helmet on the Space Wolves scheme; the Armoury's DoW4
+  /// helmets too): a renderer the Armoury makes takes the body's lighting settings. The Painter lights its units on a
+  /// rendering layer of their own (512 on the Intercessor, bridge "rprops"); a new renderer sits on layer 1, which the
+  /// Painter's key lights leave out, so pieces got the scene's ambient light only. Dev bridge "lookfix off": as before.
+  /// </summary>
+  internal static void LightLike(Renderer r, Renderer? like)
+  {
+    if (like == null || like.WasCollected)
+    {
+      return;
+    }
+    if (!LookFix)
+    {
+      r.renderingLayerMask = 1;
+      return;
+    }
+    r.renderingLayerMask = like.renderingLayerMask;
+    r.lightProbeUsage = like.lightProbeUsage;
+    r.reflectionProbeUsage = like.reflectionProbeUsage;
+    r.probeAnchor = like.probeAnchor;
+    r.receiveShadows = like.receiveShadows;
+  }
+
+  /// <summary>Dev bridge "lookfix on|off": LightLike and WearMatch (on), or the look before Dec 24 (off).</summary>
+  internal static bool LookFix = true;
 
   /// <summary>The body's own facing near the mount, in the bone's space: the line between a left and a right bone (the
   /// shoulders for the torso and head, the legs for the belt and legs) gives its right, the unit gives up. A twisted
@@ -1604,7 +1632,18 @@ internal static class Mounts
     var centre = (outer.Min(p => p.Side) + outer.Max(p => p.Side)) / 2f;
     var column = pts.Where(p => Math.Abs(p.Side - centre) <= 0.05f).ToList();
     var best = column.Count > 0 ? column.Max(p => p.Along) : far;
-    var spot = new Pt(best, centre, 0f);
+    // Dec 24 (SW.RC: "a red candle floats above gold/bone plates"; in game the back candles hung in the air behind the
+    // Company Master's, Chief Librarian's and Assault Intercessor's backpacks): a slanted search (back-top: up and back)
+    // finds the backpack's top rear edge furthest out, but the spot stayed on the search line through the bone (band 0),
+    // out in the air behind a backpack whose edge sits higher than that line (inside one whose edge sits lower). It
+    // takes the edge's own place along the band now. Level and upright searches keep band 0: their pieces sit as before.
+    var slanted = Math.Abs(dir.y) > 0.2f && Math.Abs(dir.y) < 0.9f;
+    var edge = (column.Count > 0 ? column : pts).OrderByDescending(p => p.Along).First();
+    var spot = new Pt(best, centre, slanted ? edge.Band : 0f);
+    if (slanted)
+    {
+      on += FormattableString.Invariant($"; on the edge {edge.Band * 100:F0} cm along the band from the search line");
+    }
     var blocked = Covered(cover, spot, foot);
     if (blocked > 3 && foot.S1 - foot.S0 > MoveWidth)
     {

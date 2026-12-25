@@ -39,7 +39,7 @@ namespace DoW4.Armoury;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.armoury";
-  public const string Version = "0.4.5";
+  public const string Version = "0.4.6";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -593,6 +593,55 @@ internal static class Bridge
         return Pairs();
       case "selpart":
         return SelectPart((int)F(a, 1), (int)F(a, 2));
+      case "fxstats":
+        // fxstats [part]: the unit's (part, material) pairs: texels, wear map means, baked colour (BakeCheck)
+        return BakeCheck.FxStats(a.Length > 1 ? (int)F(a, 1) : -1);
+      case "colourcheck":
+        // colourcheck <pack>: a piece's baked colour per material beside the unit pair it takes its paint from
+        return BakeCheck.Piece(a[1]);
+      case "fxset":
+        // fxset <pack> <material|all> <r|-> <g|-> <b|-> <a|->: test only, the piece's wear map channels fixed, baked again
+        return BakeCheck.FxSet(a);
+      case "lookfix":
+      {
+        // lookfix on|off: Dec 24's piece lighting (Mounts.LightLike) and wear map matching (WearMatch), or the look before
+        Mounts.LookFix = a.Length < 2 || a[1] != "off";
+        var body = Mounts.Model?.GetComponentInChildren<SkinnedMeshRenderer>();
+        foreach (var m in Mounts.List.Where(m => m.Alive))
+        {
+          Mounts.LightLike(m.Renderer, body);
+          Bake.Release(m);
+        }
+        return $"look fix {(Mounts.LookFix ? "on" : "off")}; " + Bake.All();
+      }
+      case "wearmatch":
+      {
+        // wearmatch [rgba modes]: how WearMatch matches each wear map channel (m own value, o occlusion, n noise, - as
+        // made), then bakes again
+        if (a.Length > 1)
+        {
+          if (a[1].Length != 4 || a[1].Any(ch => "mon-".IndexOf(ch) < 0))
+          {
+            return "error: four of m o n - (R G B A), e.g. moo-";
+          }
+          WearMatch.Modes = a[1];
+          foreach (var m in Mounts.List.Where(m => m.Alive))
+          {
+            Bake.Release(m);
+          }
+        }
+        return $"wear match {WearMatch.Modes}; " + Bake.All();
+      }
+      case "rprops":
+        // rprops: the body's and the pieces' renderer settings and the body's property block (LookCheck)
+        return LookCheck.Props();
+      case "rcopy":
+        // rcopy: test only, the pieces get the body's renderer settings and property block numbers
+        return LookCheck.CopyTo();
+      case "variants":
+        // variants: the unit's variants (sergeants marked), the one on show, the bulk scope and what it reaches
+        return $"on show '{Picks.Variant()}', scope {Picks.Reach} reaches {Picks.ReachedCount()}: "
+          + string.Join(", ", Picks.Variants().Select(v => v + (Picks.IsSergeant(v) ? " (sgt)" : "")));
       case "layers":
         return Layers(a.Length > 2 ? new Vector2Int((int)F(a, 1), (int)F(a, 2)) : null);
       case "pickgrid":
@@ -940,5 +989,289 @@ internal static class Bridge
     o.Add("lookup: " + string.Join(" ", Enumerable.Range(0, lookup?.Length ?? 0).Select(i => $"{i}:{Convert.ToString(lookup![i], 2)}")));
     o.Add("types: " + string.Join(" ", Mounts.TypeNames().Select((n, i) => $"{i}={n}")));
     return string.Join("\n", o);
+  }
+}
+
+/// <summary>
+/// Dec 24 (SW.RC, a Space Wolves player: SM2 helmets came out darker than the armour around them): dev bridge checks of
+/// a piece's bake against the unit's own. "fxstats [part]": per (body part, material type) pair of the unit on show, its
+/// texels, its wear map (APmaskA) channel means and its baked base colour. "colourcheck &lt;pack&gt;": per material of a
+/// piece on show, its baked colour and wear map means beside those of the unit pair it takes its paint from.
+/// "fxset &lt;pack&gt; &lt;material|all&gt; &lt;r&gt; &lt;g&gt; &lt;b&gt; &lt;a&gt;" (each 0-255 or -): test only, the piece's wear map with those
+/// channels fixed on that material's texels, baked again.
+/// </summary>
+internal static class BakeCheck
+{
+  sealed class PairStat
+  {
+    public long N;
+    public double R, G, B, A, Cr, Cg, Cb, Mr, Mg, Mb, Ma;
+  }
+
+  static readonly Dictionary<int, PairStat> Unit = new();
+  static string _unitKey = "";
+
+  static Color32[] Read(Texture tex, int w, int h, bool srgb) => WearMatch.Read(tex, w, h, srgb);
+
+  static Texture? Baked(KingArt.Rendering.DecalBaker.ModelRenderTexture? rt, string name)
+  {
+    var mat = rt?.Material;
+    return mat != null && !mat.WasCollected && mat.HasProperty(name) ? mat.GetTexture(name) : null;
+  }
+
+  /// <summary>Reads the unit's pairs again (every baker's part map, wear map and bake).</summary>
+  static string ReadUnit()
+  {
+    Unit.Clear();
+    var bakers = Mounts.Scene?._bakers ?? throw new InvalidOperationException("no Painter scene");
+    var notes = new List<string>();
+    for (var i = 0; i < bakers.Count; i++)
+    {
+      var b = bakers[i];
+      var md = b?._modelData;
+      if (md == null || md.WasCollected || md._regionMaskTexture == null)
+      {
+        continue;
+      }
+      var id = md._regionMaskTexture;
+      int w = id.width, h = id.height;
+      var ids = Read(id, w, h, false);
+      var fx = md._effectMaskTexture != null ? Read(md._effectMaskTexture, w, h, false) : null;
+      var col = Baked(b!.RenderTexture, "_BaseColorMap") is { } bt ? Read(bt, w, h, true) : null;
+      var mask = Baked(b.RenderTexture, "_MaskMap") is { } mt ? Read(mt, w, h, false) : null;
+      notes.Add($"{md.name} {w}x{h} fx {(fx != null ? "yes" : "no")} bake {(col != null ? "yes" : "no")}");
+      for (var t = 0; t < ids.Length; t++)
+      {
+        var c = ids[t];
+        if (c.a < 128)
+        {
+          continue;
+        }
+        var key = ((c.r * 31 + 127) / 255) * 32 + (c.g * 31 + 127) / 255;
+        if (!Unit.TryGetValue(key, out var s))
+        {
+          Unit[key] = s = new PairStat();
+        }
+        s.N++;
+        if (fx != null)
+        {
+          s.R += fx[t].r; s.G += fx[t].g; s.B += fx[t].b; s.A += fx[t].a;
+        }
+        if (col != null)
+        {
+          s.Cr += col[t].r; s.Cg += col[t].g; s.Cb += col[t].b;
+        }
+        if (mask != null)
+        {
+          s.Mr += mask[t].r; s.Mg += mask[t].g; s.Mb += mask[t].b; s.Ma += mask[t].a;
+        }
+      }
+    }
+    _unitKey = Picks.Key;
+    return string.Join("; ", notes);
+  }
+
+  static string Fmt(PairStat s) => s.N == 0 ? "none" : FormattableString.Invariant(
+    $"n {s.N}, fx {s.R / s.N:0} {s.G / s.N:0} {s.B / s.N:0} {s.A / s.N:0}, baked {s.Cr / s.N:0} {s.Cg / s.N:0} {s.Cb / s.N:0}, mask {s.Mr / s.N:0} {s.Mg / s.N:0} {s.Mb / s.N:0} {s.Ma / s.N:0}");
+
+  internal static string FxStats(int part)
+  {
+    var note = ReadUnit();
+    var names = Mounts.TypeNames();
+    string Body(int p)
+    {
+      var map = Mounts.Scene?._archetype?.BodyPartMapping;
+      return map != null && p < map.Length ? map[p] ?? "" : "";
+    }
+    return note + "\n" + string.Join("\n", Unit.Where(kv => (part < 0 || kv.Key / 32 == part) && kv.Value.N >= 500).OrderBy(kv => kv.Key)
+      .Select(kv => $"{kv.Key / 32} {Body(kv.Key / 32)} / {kv.Key % 32} {(kv.Key % 32 < names.Length ? names[kv.Key % 32] : "?")}: {Fmt(kv.Value)}"));
+  }
+
+  internal static string Piece(string packId)
+  {
+    var m = Picks.Find(packId) ?? throw new InvalidOperationException("no piece " + packId + " on show");
+    if (m.Rt == null)
+    {
+      return "not baked yet";
+    }
+    if (_unitKey != Picks.Key || Unit.Count == 0)
+    {
+      ReadUnit();
+    }
+    var p = m.Pack;
+    var size = p.Size;
+    var col = Baked(m.Rt, "_BaseColorMap") is { } bt ? Read(bt, size, size, true) : throw new InvalidOperationException("no baked colour");
+    var mask = Baked(m.Rt, "_MaskMap") is { } mt ? Read(mt, size, size, false) : null;
+    var fx = m.FxTex != null ? Read(m.FxTex, size, size, false) : null;
+    var own = new Dictionary<int, PairStat>();
+    for (var t = 0; t < p.Mat.Length; t++)
+    {
+      var j = p.Mat[t] - 1;
+      if (j < 0)
+      {
+        continue;
+      }
+      if (!own.TryGetValue(j, out var s))
+      {
+        own[j] = s = new PairStat();
+      }
+      s.N++;
+      s.Cr += col[t].r; s.Cg += col[t].g; s.Cb += col[t].b;
+      if (fx != null)
+      {
+        s.R += fx[t].r; s.G += fx[t].g; s.B += fx[t].b; s.A += fx[t].a;
+      }
+      if (mask != null)
+      {
+        s.Mr += mask[t].r; s.Mg += mask[t].g; s.Mb += mask[t].b; s.Ma += mask[t].a;
+      }
+    }
+    var o = new List<string> { $"{p.Id}: {PartNumbers.Describe(m)}" };
+    foreach (var (j, s) in own.OrderBy(kv => kv.Key))
+    {
+      var name = p.Materials[j];
+      var asName = m.Remap != null && m.Remap.TryGetValue(name, out var to) ? to : name;
+      var k = Array.IndexOf(m.TypeNames, asName);
+      var b = k >= 0 && k < m.BodyOf.Length ? m.BodyOf[k] : -1;
+      var unit = b >= 0 && Unit.TryGetValue(b * 32 + k, out var u) ? Fmt(u) : "no unit texels";
+      o.Add($"  {name}: piece {Fmt(s)}\n    unit {b}/{k}: {unit}");
+    }
+    return string.Join("\n", o);
+  }
+
+  internal static string FxSet(string[] a)
+  {
+    var m = Picks.Find(a[1]) ?? throw new InvalidOperationException("no piece " + a[1] + " on show");
+    var p = m.Pack;
+    var px = (byte[])p.FxBytes.Clone();
+    var j = a[2] == "all" ? -2 : Array.IndexOf(p.Materials, a[2]);
+    if (j == -1)
+    {
+      return "no material " + a[2];
+    }
+    var set = new int[4];
+    for (var c = 0; c < 4; c++)
+    {
+      set[c] = a.Length > 3 + c && a[3 + c] != "-" ? int.Parse(a[3 + c]) : -1;
+    }
+    var n = 0;
+    for (var t = 0; t < p.Mat.Length; t++)
+    {
+      if (p.Mat[t] == 0 || (j >= 0 && p.Mat[t] != j + 1))
+      {
+        continue;
+      }
+      n++;
+      for (var c = 0; c < 4; c++)
+      {
+        if (set[c] >= 0)
+        {
+          px[t * 4 + c] = (byte)Math.Clamp(set[c], 0, 255);
+        }
+      }
+    }
+    var tex = new Texture2D(p.Size, p.Size, TextureFormat.RGBA32, false, true) { name = $"Armoury_{p.Id}_APmaskA_test", wrapMode = TextureWrapMode.Clamp };
+    tex.LoadRawTextureData((Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<byte>)px);
+    tex.Apply(false, false);
+    m.Owned.Add(tex);
+    m.FxTex = tex;
+    if (m.Data != null && !m.Data.WasCollected)
+    {
+      m.Data._effectMaskTexture = tex;
+    }
+    return $"{n} texels set; " + Bake.Run(m, "b");
+  }
+}
+
+/// <summary>Dec 24 (SW.RC: SM2 helmets darker and flatter than the stock helmet on the same scheme, the DoW4 packs too):
+/// dev bridge "rprops" lists the body's and the pieces' renderer settings and the body's property block; "rcopy" gives
+/// the pieces the body's renderer settings and the block's numbers (not its textures) to compare in game.</summary>
+internal static class LookCheck
+{
+  static string Describe(Renderer r)
+  {
+    var mat = r.sharedMaterial;
+    var o = $"{r.gameObject.name}: layer {r.gameObject.layer}, rendering layers {r.renderingLayerMask}, light probes {r.lightProbeUsage}, reflection probes {r.reflectionProbeUsage}, "
+      + $"anchor {(r.probeAnchor != null ? r.probeAnchor.name : "-")}, shadows {r.shadowCastingMode}/{r.receiveShadows}, motion {r.motionVectorGenerationMode}, "
+      + $"shader {mat?.shader?.name ?? "-"} queue {mat?.renderQueue}, keywords [{(mat != null ? string.Join(" ", mat.shaderKeywords) : "")}], block {r.HasPropertyBlock()}";
+    if (r.HasPropertyBlock() && mat != null)
+    {
+      var b = new MaterialPropertyBlock();
+      r.GetPropertyBlock(b);
+      var set = new List<string>();
+      var sh = mat.shader;
+      for (var i = 0; i < sh.GetPropertyCount(); i++)
+      {
+        var name = sh.GetPropertyName(i);
+        if (!b.HasProperty(name))
+        {
+          continue;
+        }
+        var kind = sh.GetPropertyType(i);
+        set.Add(kind switch
+        {
+          UnityEngine.Rendering.ShaderPropertyType.Texture => $"{name}=tex {(b.GetTexture(name) is { } t ? t.name : "-")}",
+          UnityEngine.Rendering.ShaderPropertyType.Color or UnityEngine.Rendering.ShaderPropertyType.Vector => $"{name}={b.GetVector(name)}",
+          _ => FormattableString.Invariant($"{name}={b.GetFloat(name):0.###}"),
+        });
+      }
+      o += " {" + string.Join(", ", set) + "}";
+    }
+    return o;
+  }
+
+  static Renderer Body() => Mounts.Model?.GetComponentInChildren<SkinnedMeshRenderer>() ?? throw new InvalidOperationException("no Painter model on show");
+
+  internal static string Props() =>
+    "body " + Describe(Body()) + "\n" + string.Join("\n", Mounts.List.Where(m => m.Alive).Select(m => "piece " + Describe(m.Renderer)));
+
+  internal static string CopyTo()
+  {
+    var body = Body();
+    var mat = body.sharedMaterial;
+    MaterialPropertyBlock? from = null;
+    if (body.HasPropertyBlock())
+    {
+      from = new MaterialPropertyBlock();
+      body.GetPropertyBlock(from);
+    }
+    var n = 0;
+    foreach (var m in Mounts.List.Where(m => m.Alive))
+    {
+      var r = m.Renderer;
+      r.renderingLayerMask = body.renderingLayerMask;
+      r.lightProbeUsage = body.lightProbeUsage;
+      r.reflectionProbeUsage = body.reflectionProbeUsage;
+      r.probeAnchor = body.probeAnchor;
+      r.receiveShadows = body.receiveShadows;
+      if (from != null && mat != null)
+      {
+        var b = new MaterialPropertyBlock();
+        var sh = mat.shader;
+        for (var i = 0; i < sh.GetPropertyCount(); i++)
+        {
+          var name = sh.GetPropertyName(i);
+          if (!from.HasProperty(name))
+          {
+            continue;
+          }
+          switch (sh.GetPropertyType(i))
+          {
+            case UnityEngine.Rendering.ShaderPropertyType.Texture:
+              break;
+            case UnityEngine.Rendering.ShaderPropertyType.Color:
+            case UnityEngine.Rendering.ShaderPropertyType.Vector:
+              b.SetVector(name, from.GetVector(name));
+              break;
+            default:
+              b.SetFloat(name, from.GetFloat(name));
+              break;
+          }
+        }
+        r.SetPropertyBlock(b);
+      }
+      n++;
+    }
+    return $"{n} piece(s) given the body's renderer settings" + (from != null ? " and its property block numbers" : "");
   }
 }

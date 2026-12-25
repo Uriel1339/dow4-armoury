@@ -95,12 +95,17 @@ internal static class Slots
   /// The pieces on show that a new piece on this mount takes off, each with why. Heads under an open helmet stay when a
   /// head or an open helmet comes; Picks takes the head that came with a helmet off with it.
   /// </summary>
-  internal static List<(string Id, string Why)> Rivals(string id, string mount)
+  internal static List<(string Id, string Why)> Rivals(string id, string mount) =>
+    Rivals(id, mount, Picks.OnShow.Select(kv => (kv.Key, kv.Value)));
+
+  /// <summary>The same for another list of pieces (Dec 24: a bulk pick onto the unit's other variants, Picks.Spread).</summary>
+  internal static List<(string Id, string Why)> Rivals(string id, string mount, IEnumerable<(string Id, Pick Pick)> on)
   {
     var o = new List<(string, string)>();
     var me = Of(id);
-    var openHelmetOn = Picks.OnShow.Keys.Any(k => k != id && NeedsHead(k) != null);
-    foreach (var (other, pick) in Picks.OnShow.ToList())
+    var list = on.ToList();
+    var openHelmetOn = list.Any(x => x.Id != id && NeedsHead(x.Id) != null);
+    foreach (var (other, pick) in list)
     {
       if (other == id || GameParts.IsToggle(other))
       {
