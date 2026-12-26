@@ -139,6 +139,7 @@ internal static class Panel
     }
     if (Picks.RetryPending())
     {
+      _problem = "";
       _selected = _selected != "" ? _selected : FirstPicked();
       _dirty = true;
     }
@@ -432,6 +433,10 @@ internal static class Panel
     {
       return;
     }
+    if (_problem != "")
+    {
+      Wrap(_body, _problem, Gold);
+    }
     // Dec 20 (Dan: "if you are going to add a toggle, add it separately"): the Chaplain's hood and (same day) his back
     // wing, the Company Master's wings, chest emblem and cloak, a row each.
     foreach (var toggle in Picks.Archetype() != "" ? GameParts.TogglesOn(Picks.Archetype()) : Enumerable.Empty<GameParts.Toggle>())
@@ -446,9 +451,9 @@ internal static class Panel
     var ids = Picks.Available();
     if (ids.Length == 0)
     {
-      // Dec 22: pieces only on the units they fit (Picks.Fits): a Drop Pod has no bone any piece goes on.
+      // Dec 25: only the unit type's own rules (part.json armies/units) leave a unit with no piece.
       var any = Picks.Listed().Length > 0;
-      Wrap(_body, any ? "No piece fits this unit." : "No pieces yet: they go in BepInEx/plugins/DoW4.Armoury/parts.", Muted);
+      Wrap(_body, any ? "No piece is made for this unit." : "No pieces yet: they go in BepInEx/plugins/DoW4.Armoury/parts.", Muted);
       return;
     }
     ReachRow();
@@ -838,9 +843,21 @@ internal static class Panel
   /// <summary>The first piece on show for the controls (not the hood toggle).</summary>
   static string FirstPicked() => Picks.OnShow.Keys.FirstOrDefault(k => !GameParts.IsToggle(k)) ?? "";
 
+  /// <summary>Why the last click did nothing (shown at the top of the panel until the next click), "" none.</summary>
+  static string _problem = "";
+
+  static void Problem(string id, Exception e)
+  {
+    // Picks.Put logged the whole of it, with the step it stopped at
+    Plugin.Logger.LogWarning($"Armoury: {id}: {e.Message}");
+    _problem = e is NotReadyException ? "The unit is still loading: this goes on by itself in a moment."
+      : $"That didn't work ({Mounts.Step}): {e.Message.Split('\n')[0]} Details are in BepInEx/LogOutput.log.";
+  }
+
   /// <summary>A built-in toggle's parts off (its piece on) or on again (the Chaplain's hood, his wing ...).</summary>
   static void ToggleOff(string id)
   {
+    _problem = "";
     try
     {
       if (Picks.OnShow.ContainsKey(id))
@@ -854,7 +871,7 @@ internal static class Panel
     }
     catch (Exception e)
     {
-      Plugin.Logger.LogWarning($"Armoury: {id}: {e.Message}");
+      Problem(id, e);
     }
     if (_selected == id || Picks.Find(_selected) == null)
     {
@@ -867,6 +884,7 @@ internal static class Panel
   {
     // the note of what the last piece took off stays until the next click
     Picks.LastSwap = "";
+    _problem = "";
     if (GameParts.Owns(id) && !GameParts.Captured(id) && !Picks.OnShow.ContainsKey(id))
     {
       // not read yet: the group's note says which hero to show
@@ -898,7 +916,7 @@ internal static class Panel
     }
     catch (Exception e)
     {
-      Plugin.Logger.LogWarning($"Armoury: {id}: {e.Message}");
+      Problem(id, e);
     }
     Fill();
   }

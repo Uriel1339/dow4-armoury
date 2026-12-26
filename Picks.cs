@@ -292,12 +292,15 @@ internal static class Picks
   static string Export(Dictionary<string, List<Pick>> units) =>
     JsonSerializer.Serialize(units.Where(kv => kv.Value.Count > 0).OrderBy(kv => kv.Key, StringComparer.Ordinal).ToList());
 
-  /// <summary>The parts folder's pieces (folders with a part.json), by id.</summary>
+  /// <summary>The parts folder's pieces (folders with a part.json), by id. Dec 25 (Andreas: "everything should be possible
+  /// to be put on via faction restrictions as is current, ppl should be allowed to manually kitbash with size and
+  /// position fixes"): every piece the unit type allows (part.json armies/units), whether or not its mount's bone is
+  /// on the model (Fits no longer filters; Mounts.Add puts such a piece at the hip to move and size by hand).</summary>
   internal static string[] Available()
   {
     var archetype = Archetype();
     var own = Listed()
-      .Where(id => !GameParts.Owns(id) && !Panel.Hidden.Contains(id) && Allowed(id, archetype) && (OnShow.ContainsKey(id) || Fits(id)));
+      .Where(id => !GameParts.Owns(id) && !Panel.Hidden.Contains(id) && Allowed(id, archetype));
     // Dec 20: the hero pauldrons read from the game's own models (GameParts) go with them.
     return own.Concat(GameParts.Listed(archetype)).OrderBy(x => x).ToArray();
   }
@@ -386,9 +389,8 @@ internal static class Picks
   /// Dec 22 (Andreas: the Cockpit group shows only on the Warsuit and the Scout Sentinel, "I assume a similar logic for
   /// the sentinel customization options"): does the piece fit the model on show? A piece that replaces a body part
   /// needs one of those parts (or its crew's own, "pilot_helmet"); a skinned piece needs nothing more; any other needs
-  /// the bone of one of its mounts (Mounts.Reaches). The panel offers only pieces that fit (and those on show), so a
-  /// group with none of them is gone: on the Sentinel only its Cockpit. Saved picks are not touched (Follow still puts
-  /// them on where they can go). No model on show, or no part.json read: yes.
+  /// the bone of one of its mounts (Mounts.Reaches). Dec 25: no longer a filter on the panel's list (Available); it
+  /// picks the mount (FitMount) and the head under a helmet (EnsureHeads). No model on show, or no part.json read: yes.
   /// </summary>
   internal static bool Fits(string id) => GameParts.Owns(id) || FitMount(id) != null;
 
@@ -917,15 +919,43 @@ internal static class Picks
   /// <summary>Mounts a pick on the model on show and paints it.</summary>
   internal static Mounted Put(Pick pick)
   {
+    Mounts.Making = null;
+    Mounts.Step = "reading its files";
+    try
+    {
+      var m = PutNow(pick);
+      Mounts.Making = null;
+      _retold.Remove(pick.Pack);
+      return m;
+    }
+    catch (Exception e)
+    {
+      // Dec 26 (Nexus reports: helmets invisible, a toggle that stays "on"): nothing half done stays behind, and the log
+      // says where it stopped (once per piece and cause: waiting picks are tried twice a second).
+      Mounts.Undo();
+      if (e is not NotReadyException && _retold.TryAdd(pick.Pack, e.Message))
+      {
+        Plugin.Logger.LogWarning($"Armoury: {pick.Pack} not put on ({Mounts.Step}; DoW4 Painter {(Share.Painter ? "on" : "not loaded")}): {e}");
+      }
+      throw;
+    }
+  }
+
+  static readonly Dictionary<string, string> _retold = new();
+  static int _putLogs;
+
+  static Mounted PutNow(Pick pick)
+  {
     var pack = Get(pick.Pack);
+    var how = "";
     if (pick.Custom)
     {
-      Mounts.AddAt(pack, pick.Bone!, V(pick.At), Quaternion.Euler(V(pick.Rot)), pick.PaintAs);
+      how = Mounts.AddAt(pack, pick.Bone!, V(pick.At), Quaternion.Euler(V(pick.Rot)), pick.PaintAs);
     }
     else
     {
       // A "custom" pick without its bone (shouldn't happen) goes on the piece's default mount.
-      Mounts.Add(pack, pick.Mount != "" && Mounts.Known(pick.Mount) ? pick.Mount : pack.Mount, pick.PaintAs);
+      how = Mounts.Add(pack, pick.Mount != "" && Mounts.Known(pick.Mount) ? pick.Mount : pack.Mount, pick.PaintAs);
     }
     var m = Mounts.List.Last();
     m.Offset = V(pick.Offset);
@@ -935,6 +965,7 @@ internal static class Picks
     Mounts.Place(m);
     // Its own part number: the pick's while it is free on this unit, else a new one, kept in the pick (saved by the
     // caller's Save, or at the next change: a number given on load is the same next time while the unit has it free).
+    Mounts.Step = "giving it a part number";
     m.N = PartNumbers.Assign(pick.N, m);
     if (m.N >= 0 && pick.N != m.N)
     {
@@ -942,7 +973,16 @@ internal static class Picks
       _numbered = true;
     }
     OnShow[pick.Pack] = pick;
-    Paint(m);
+    Bake.Fresh();
+    if (_putLogs < 8)
+    {
+      _putLogs++;
+      Plugin.Logger.LogInfo($"Armoury: {pick.Pack} put on {Key}: {how}");
+    }
+    if (!GameParts.IsToggle(pick.Pack))
+    {
+      Paint(m);
+    }
     return m;
   }
 
@@ -955,7 +995,7 @@ internal static class Picks
     }
     catch (Exception e)
     {
-      Plugin.Logger.LogInfo("Armoury: first paint waits: " + e.Message);
+      Bake.Failed(m, e);
     }
   }
 
@@ -1008,6 +1048,7 @@ internal static class Picks
       }
     }
     var names = new List<string>();
+    var gone = new List<Pick>();
     foreach (var (other, why) in rivals)
     {
       if (!OnShow.ContainsKey(other))
@@ -1015,6 +1056,7 @@ internal static class Picks
         continue;
       }
       names.Add($"{Meta(other).Name} ({why})");
+      gone.AddRange(OnShow.Values.Where(p => p.Pack == other || p.Under == other));
       TakeOff(other, false);
     }
     // 0.4.3: a kept pick of a held-back helmet (Panel.Hidden) gives way to a helmet put on, or both would come back on
@@ -1029,7 +1071,28 @@ internal static class Picks
       Plugin.Logger.LogInfo($"Armoury: {packId} on: {LastSwap}");
     }
     var size = SizeOn(packId, Archetype());
-    var m = Put(new Pick { Pack = packId, Mount = mount, Scale = size });
+    var wanted = new Pick { Pack = packId, Mount = mount, Scale = size };
+    Pending.RemoveAll(p => p.Pack == packId);
+    Mounted m;
+    try
+    {
+      m = Put(wanted);
+    }
+    catch (NotReadyException)
+    {
+      // Dec 26: the unit's paint data isn't there yet: it goes on by itself (RetryPending)
+      Pending.Add(wanted);
+      Save();
+      throw;
+    }
+    catch
+    {
+      // what it took the place of comes back
+      LastSwap = "";
+      Pending.AddRange(gone.Where(p => Pending.All(x => x.Pack != p.Pack)));
+      Save();
+      throw;
+    }
     Save();
     if (Slots.NeedsHead(packId) != null)
     {

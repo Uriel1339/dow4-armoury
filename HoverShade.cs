@@ -53,6 +53,7 @@ internal static class HoverShade
       return null;
     }
     var m = new Material(sh) { name = "Armoury hover shade" };
+    KeptAssets.Keep(m);
     m.SetFloat("_SurfaceType", 1f);
     m.SetFloat("_BlendMode", 0f);
     m.SetColor("_UnlitColor", new Color(0.62f, 0.62f, 0.62f, 0.38f));

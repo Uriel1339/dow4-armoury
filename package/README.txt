@@ -39,7 +39,8 @@ HOW TO USE IT
 
 WITH DOW4 PAINTER (OPTIONAL)
 
-DoW4 Painter (https://dow4painter.com/in-game/) is not needed. With it installed:
+DoW4 Painter (https://dow4painter.com/in-game/) is not needed (0.4.7 fixed helmets and heads that
+disappeared without it). With it installed:
 - Pieces on your own saved schemes travel with the scheme codes you make. A player with DoW4 Painter
   and the Armoury who redeems the code gets the same pieces; others get the scheme without them.
 - Freehand: "Freehand: this piece only" in the Armoury panel keeps Freehand strokes on the picked
@@ -53,8 +54,8 @@ INSTALL
 2. Extract this zip into the folder that contains DawnOfWar4.exe
    (Steam: right-click Dawn of War IV > Manage > Browse local files).
    The files go to BepInEx\plugins\DoW4.Armoury.
-3. Optional: extract DoW4-Armoury-SM2-Pauldrons-{{VERSION}}.zip into the same folder for the SM2
-   pads. It needs this version or later and replaces none of this zip's files.
+3. Optional: extract DoW4-Armoury-SM2-Pauldrons-{{PACKS}}.zip into the same folder for the SM2
+   pads. It needs DoW4 Armoury {{PACKS}} or later and replaces none of this zip's files.
 4. Start the game and open the Painter.
 
 Updating: extract the new zip over the old version. Your picks stay.

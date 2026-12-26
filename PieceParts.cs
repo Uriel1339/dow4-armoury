@@ -270,9 +270,9 @@ public static class PieceParts
     {
       return null;
     }
-    _posed ??= new Mesh { name = "Armoury_hitcopy" };
-    smr.BakeMesh(_posed, true);
-    return _posed.vertices;
+    var posed = KeptAssets.Scratch(ref _posed, "Armoury_hitcopy");
+    smr.BakeMesh(posed, true);
+    return posed.vertices;
   }
 
   /// <summary>The nearest piece along a ray: which piece, how far, and the material type at the hit (the piece's material

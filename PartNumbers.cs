@@ -125,12 +125,38 @@ internal static class PartNumbers
       {
         body[k] = m.Native;
       }
+      else if (Replaced(m, k, painted, used) is var r and >= 0)
+      {
+        body[k] = r;
+      }
       else
       {
         body[k] = Fallback(k, painted, used) is var f and >= 0 ? f : own;
       }
     }
     return body;
+  }
+
+  /// <summary>
+  /// Dec 25 (a player: the same helmet looked dirty on some units; compared on the Bladeguard and the Captain): a part the
+  /// piece replaces that the scheme paints with this material, in the order the pack lists them. The Captain's head
+  /// part is his bare head (flesh, hair), so the helmet's painted metal came from his torso, with the torso's grime; his
+  /// own helmet (part 2, on the hip) has it. -1 when none (then the torso fallback).
+  /// </summary>
+  static int Replaced(Mounted m, int k, HashSet<int> painted, int[] used)
+  {
+    if (m.Pack.Replaces == "")
+    {
+      return -1;
+    }
+    foreach (var p in Hide.PartsOf(m.Pack.Replaces))
+    {
+      if (p >= 0 && p < 32 && p != m.Native && (used[k] & (1 << p)) != 0 && painted.Contains(p * 32 + k))
+      {
+        return p;
+      }
+    }
+    return -1;
   }
 
   /// <summary>A part of the unit (not another piece's own number) the scheme paints with that material: the torso or

@@ -39,7 +39,7 @@ namespace DoW4.Armoury;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.armoury";
-  public const string Version = "0.4.6";
+  public const string Version = "0.4.7";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -55,10 +55,17 @@ public class Plugin : BasePlugin
     Cfg = new Settings(Config);
     ClassInjector.RegisterTypeInIl2Cpp<Driver>();
     var harmony = new Harmony(Guid);
-    harmony.PatchAll(typeof(SceneHooks));
-    harmony.PatchAll(typeof(PainterHooks));
-    harmony.PatchAll(typeof(PlaceInput));
-    harmony.PatchAll(typeof(SelWatch));
+    foreach (var hooks in new[] { typeof(SceneHooks), typeof(PainterHooks), typeof(PlaceInput), typeof(SelWatch) })
+    {
+      try
+      {
+        harmony.PatchAll(hooks);
+      }
+      catch (Exception e)
+      {
+        Logger.LogError($"Armoury: hooks {hooks.Name} not set: {e}");
+      }
+    }
     AddComponent<Driver>();
     // Its section of the shared Mods in multiplayer menu: a placeholder until the Armoury shows pieces in battles.
     MpGuard = DoW4.Shared.MultiplayerMenu.Guard("armoury");
@@ -111,32 +118,49 @@ internal sealed class Driver : MonoBehaviour
   {
     // The shared Mods in multiplayer menu (drawn by one of the mods that carry it).
     DoW4.Shared.MultiplayerMenu.Tick();
+    // Dec 26: each step on its own. In one block, a step that failed every frame kept the panel from ever updating.
+    if (Plugin.Cfg.Enabled.Value)
+    {
+      Step("link", Share.Link);
+      Step("pieces", Mounts.Tick);
+      Step("game parts", GameParts.Tick);
+      Step("hover", HoverShade.Tick);
+      Step("bake", BakeStep);
+    }
+    Step("bridge", Bridge.Tick);
+    Step("selection", SelWatch.Tick);
+    Step("panel", Panel.Tick);
+    if (Plugin.Cfg.Enabled.Value)
+    {
+      Step("placing", Attach.Tick);
+    }
+  }
+
+  static void BakeStep()
+  {
+    Bake.Tick();
+    // The Painter's baker can be missing for a moment (Dec 14: right after a scheme copy): the bake waits for it.
+    if (SceneHooks.BakeAsked && Bake.Auto && Mounts.List.Count > 0 && Mounts.FirstBaker != null)
+    {
+      SceneHooks.BakeAsked = false;
+      Bake.All();
+    }
+  }
+
+  static readonly HashSet<string> Steps = new();
+
+  static void Step(string name, Action run)
+  {
     try
     {
-      if (Plugin.Cfg.Enabled.Value)
-      {
-        Share.Link();
-        Mounts.Tick();
-        GameParts.Tick();
-        HoverShade.Tick();
-        // The Painter's baker can be missing for a moment (Dec 14: right after a scheme copy): the bake waits for it.
-        if (SceneHooks.BakeAsked && Bake.Auto && Mounts.List.Count > 0 && Mounts.FirstBaker != null)
-        {
-          SceneHooks.BakeAsked = false;
-          Bake.All();
-        }
-      }
-      Bridge.Tick();
-      SelWatch.Tick();
-      Panel.Tick();
-      if (Plugin.Cfg.Enabled.Value)
-      {
-        Attach.Tick();
-      }
+      run();
     }
     catch (Exception e)
     {
-      Told(e);
+      if (Steps.Add(name + "|" + e.Message))
+      {
+        Plugin.Logger.LogWarning($"Armoury: {name} step (DoW4 Painter {(Share.Painter ? "on" : "not loaded")}): {e}");
+      }
     }
   }
 

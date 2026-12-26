@@ -47,10 +47,10 @@ internal static class BakeSpace
     }
     else if (m.Renderer.TryCast<SkinnedMeshRenderer>() is { } smr)
     {
-      _posed ??= new Mesh { name = "Armoury_bakespace" };
-      smr.BakeMesh(_posed, true);
-      v = _posed.vertices;
-      n = _posed.normals;
+      var posed = KeptAssets.Scratch(ref _posed, "Armoury_bakespace");
+      smr.BakeMesh(posed, true);
+      v = posed.vertices;
+      n = posed.normals;
       var toWorld = Hide.SkinToWorld(smr);
       if (Mode == "rest" && RestOfSkin(m, smr, toWorld, v, n) is { } note)
       {

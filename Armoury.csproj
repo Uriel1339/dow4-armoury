@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>DoW4.Armoury</AssemblyName>
     <RootNamespace>DoW4.Armoury</RootNamespace>
-    <Version>0.4.6</Version>
+    <Version>0.4.7</Version>
     <Product>DoW4 Armoury</Product>
   </PropertyGroup>
 

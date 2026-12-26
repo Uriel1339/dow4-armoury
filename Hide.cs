@@ -71,6 +71,9 @@ internal static class Hide
     /// <summary>Only triangles whose centre lies in this box of the model's own space (Dec 20, Andreas: the Company
     /// Master's head part also holds his cowl; a helmet hid all of it above its lower edge and left holes). Null any.</summary>
     public Bounds? Within;
+    /// <summary>The material types Above counts for (Dec 26, the Company Master's bare chest and neck seal); the rest of
+    /// the parts is hidden whatever its height. Null all.</summary>
+    public HashSet<int>? Edge;
     /// <summary>Above 0: a mesh island (triangles joined by their vertices, one patch of the texture) with at least this
     /// share hidden by the rule is hidden whole (Dec 21, Andreas: the Chaplain's "wing off ... works except for a few
     /// floating leftovers": the wing's islands kept a few triangles the part mask gives to the seat or the bolters).</summary>
@@ -262,6 +265,44 @@ internal static class Hide
 
   internal static int ModelId => _model;
 
+  /// <summary>
+  /// Dec 25 (a player: the stock helmet stayed on the Assault Intercessors from model 2 up): body parts the game's own
+  /// archetype leaves unnamed ("_none") that its meshes still use. The Assault Intercessor sergeants (sub-models 2, 3, 5
+  /// and 6) wear their helmet on part 31 (930 triangles at head height, the Intercessor's and Outrider's
+  /// "sergeant_head"), so a head piece hid one stray triangle of part 1 and left the helmet on.
+  /// </summary>
+  static readonly Dictionary<string, Dictionary<int, string>> Unnamed = new()
+  {
+    ["spm_asintercessor"] = new() { [31] = "sergeant_head" },
+  };
+
+  /// <summary>The unit's body part names (BodyPartMapping) with the names the game left out (Unnamed) filled in.</summary>
+  internal static string[]? PartNames()
+  {
+    var arche = Mounts.Scene?._archetype;
+    var map = arche?.BodyPartMapping;
+    if (map == null)
+    {
+      return null;
+    }
+    var names = new string[map.Length];
+    for (var i = 0; i < map.Length; i++)
+    {
+      names[i] = map[i] ?? "";
+    }
+    if (Unnamed.TryGetValue(arche!.Identifier ?? "", out var fill))
+    {
+      foreach (var (i, name) in fill)
+      {
+        if (i < names.Length && (names[i] == "" || names[i] == "_none"))
+        {
+          names[i] = name;
+        }
+      }
+    }
+    return names;
+  }
+
   /// <summary>The body part number of a name (BodyPartMapping, "helmet" matches "Helmet" or "helmet_1"), or a number.</summary>
   internal static int PartOf(string name)
   {
@@ -269,7 +310,7 @@ internal static class Hide
     {
       return n;
     }
-    var names = Mounts.Scene?._archetype?.BodyPartMapping;
+    var names = PartNames();
     for (var i = 0; names != null && i < names.Length; i++)
     {
       if ((names[i] ?? "").Contains(name, StringComparison.OrdinalIgnoreCase))
@@ -286,7 +327,7 @@ internal static class Hide
   internal static List<int> PartsOf(string list)
   {
     var o = new List<int>();
-    var names = Mounts.Scene?._archetype?.BodyPartMapping;
+    var names = PartNames();
     // "head:cloth_1": the part's name before the colon (MatsOf reads the material).
     var words = list.Split(new[] { ',', '|' }, StringSplitOptions.RemoveEmptyEntries).Select(w => w.Split(':')[0].Trim()).Where(w => w != "").ToArray();
     foreach (var w in words)
@@ -355,10 +396,10 @@ internal static class Hide
   /// <summary>Hides several whole body parts for a key (a piece that replaces the head: the heads of every variant,
   /// plus the hip helmet or hood it would clash with). mute: Rem-Forge's helmet goes off while the rule holds (not for
   /// a piece that only takes something away, the Chaplain's hood toggle).</summary>
-  internal static string Apply(Transform model, IEnumerable<int> parts, string key, Dictionary<int, int>? mats = null, Vector4? uv = null, (Vector3 Up, float Min)? above = null, Bounds? within = null, bool mute = true, float islands = 0f)
+  internal static string Apply(Transform model, IEnumerable<int> parts, string key, Dictionary<int, int>? mats = null, Vector4? uv = null, (Vector3 Up, float Min)? above = null, Bounds? within = null, bool mute = true, float islands = 0f, HashSet<int>? edge = null)
   {
     var set = parts.ToHashSet();
-    Rules[key] = new Rule { Parts = set, PartMat = mats, Uv = uv, Above = above, Within = within, MuteRemForge = mute, Islands = islands,
+    Rules[key] = new Rule { Parts = set, PartMat = mats, Uv = uv, Above = above, Within = within, Edge = edge, MuteRemForge = mute, Islands = islands,
       Text = $"parts {string.Join("+", set.Select(p => mats != null && mats.TryGetValue(p, out var m) ? $"{p}:{m}" : p.ToString()))}" };
     return Rebuild(model);
   }
@@ -463,7 +504,7 @@ internal static class Hide
     foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false))
     {
       var r = c.Cast<SkinnedMeshRenderer>();
-      if (!(Posed.Drawn(r) || Copies.Any(x => x.R == r)) || r.sharedMesh == null || MaskFor(masks, MeshKey(r.sharedMesh.name)) is not { } mask)
+      if (!(Posed.Drawn(r) || Copies.Any(x => x.R == r)) || r.sharedMesh == null || MaskFor(masks, MeshKey(r.sharedMesh.name), r) is not { } mask)
       {
         continue;
       }
@@ -569,7 +610,7 @@ internal static class Hide
     {
       var r = c.Cast<SkinnedMeshRenderer>();
       if (found || !(Posed.Drawn(r) || Copies.Any(x => x.R == r)) || r.sharedMesh == null
-        || MaskFor(masks, r.sharedMesh.name.Replace(" Instance", "")) is not { } mask)
+        || MaskFor(masks, r.sharedMesh.name.Replace(" Instance", ""), r) is not { } mask)
       {
         continue;
       }
@@ -849,7 +890,7 @@ internal static class Hide
       }
       var mesh = r.sharedMesh;
       var name = MeshKey(mesh.name);
-      if (MaskFor(masks, name) is not { } mask)
+      if (MaskFor(masks, name, r) is not { } mask)
       {
         notes.Add($"{name}: no part mask (masks: {string.Join(", ", masks.Keys)})");
         continue;
@@ -918,7 +959,7 @@ internal static class Hide
             {
               continue;
             }
-            if (rule.Above is { } above)
+            if (rule.Above is { } above && (rule.Edge == null || rule.Edge.Contains(mat)))
             {
               if (!placed)
               {
@@ -1090,6 +1131,8 @@ internal static class Hide
         Mounts.LightLike(mr, r);
         var cp = new Copy { R = r, On = mesh, Was = r.shadowCastingMode, Go = go, Mr = mr, Mesh = drawn, Temp = posed };
         Copies.Add(cp);
+        // Baked into every frame, on no renderer: kept through Unity's clean-up of unused assets (Dec 26).
+        KeptAssets.Keep(posed);
         r.shadowCastingMode = ShadowCastingMode.ShadowsOnly;
         Pose(cp);
       }
@@ -1808,7 +1851,7 @@ internal static class Hide
     {
       var r = c.Cast<SkinnedMeshRenderer>();
       var drawnNow = Posed.Drawn(r) || Copies.Any(x => x.R == r);
-      if (!drawnNow || r.sharedMesh == null || MaskFor(masks, r.sharedMesh.name.Replace(" Instance", "")) is not { } mask)
+      if (!drawnNow || r.sharedMesh == null || MaskFor(masks, r.sharedMesh.name.Replace(" Instance", ""), r) is not { } mask)
       {
         continue;
       }
@@ -1843,6 +1886,60 @@ internal static class Hide
 
   /// <summary>The part mask for a mesh by its name; else the one mask that isn't an Armoury piece's (the Painter's
   /// model data can name its source mesh differently from the skin's mesh).</summary>
+  /// <summary>
+  /// Dec 25 (a player: the stock helmet stayed on the Assault Intercessors from model 2 up and on the units from the
+  /// Eradicator on): a skin whose mesh name is no baker's source mesh (a squad model's own head mesh, a variant's body)
+  /// found no part mask once the unit had two or more, and nothing of it was hidden. Then the baker whose baked texture
+  /// the skin's material shows gives the mask.
+  /// </summary>
+  static Mask? MaskFor(Dictionary<string, Mask> masks, string name, Renderer r)
+  {
+    if (MaskFor(masks, name) is { } byName)
+    {
+      return byName;
+    }
+    if (_byTexture.Count == 0)
+    {
+      return null;
+    }
+    try
+    {
+      var mats = r.sharedMaterials;
+      for (var i = 0; mats != null && i < mats.Length; i++)
+      {
+        var m = mats[i];
+        if (m == null)
+        {
+          continue;
+        }
+        var ids = m.GetTexturePropertyNameIDs();
+        for (var j = 0; ids != null && j < ids.Length; j++)
+        {
+          if (m.GetTexture(ids[j]) is { } t && _byTexture.TryGetValue(t.Pointer, out var found))
+          {
+            if (_toldTexture.Add(name))
+            {
+              Plugin.Logger.LogInfo($"Armoury: {name}: part mask by its baked texture (no baker paints a mesh of that name)");
+            }
+            return found;
+          }
+        }
+      }
+    }
+    catch (Exception e)
+    {
+      if (_toldTexture.Add(name + "!"))
+      {
+        Plugin.Logger.LogWarning($"Armoury: {name}: part mask by texture failed: {e.Message}");
+      }
+    }
+    return null;
+  }
+
+  /// <summary>Each baker's part mask by the texture it bakes into (its RenderTexture), for MaskFor's fallback.</summary>
+  static readonly Dictionary<IntPtr, Mask> _byTexture = new();
+  static readonly HashSet<string> _toldTexture = new();
+
   static Mask? MaskFor(Dictionary<string, Mask> masks, string name)
   {
     // Rem-Forge's copy of a body carries the game mesh's name after its prefix.
@@ -1864,15 +1961,20 @@ internal static class Hide
     }
     _maskSig = sig;
     var o = new Dictionary<string, Mask>();
+    _byTexture.Clear();
     var bakers = Mounts.Scene?._bakers;
     for (var i = 0; bakers != null && i < bakers.Count; i++)
     {
       if (bakers[i]?._modelData is { } md && !md.WasCollected && md.SourceMesh is { } sm && md._regionMaskTexture is { } tex)
       {
         var name = sm.name.Replace(" Instance", "");
-        if (!o.ContainsKey(name))
+        if (!o.TryGetValue(name, out var mask))
         {
-          o[name] = Mask.Read(tex);
+          o[name] = mask = Mask.Read(tex);
+        }
+        if (bakers[i].RenderTexture is { } baked && baked.Pointer != IntPtr.Zero)
+        {
+          _byTexture[baked.Pointer] = mask;
         }
       }
     }

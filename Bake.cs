@@ -141,6 +141,11 @@ internal static class Bake
       // later baker of a piece the piece's first part map (all colour presets looked alike until a restart). Needs a
       // DoW4 Painter newer than 0.10.1.
       m.Rt = m.Baker.Allocate(m.Look);
+      m.CheckAt = Time.frameCount + CheckFrames;
+    }
+    else if (m.Blank > 0)
+    {
+      m.CheckAt = Time.frameCount + CheckFrames;
     }
     m.Baker!._stack = stack;
     var t = System.Diagnostics.Stopwatch.StartNew();
@@ -167,6 +172,119 @@ internal static class Bake
     var mips = (Mips ? RemakeMips(shown) : "") + alpha;
     Auto = true;
     return $"baked {m.Pack.Id} (mode {(mode == "a" ? "a" : "b")}, own part {m.N}, under it {m.Native}, parts {PartNumbers.Describe(m)}, {stack?.Count ?? 0} modifiers, {ms:F1} ms{mips}{space}{posNote})";
+  }
+
+  /// <summary>How long after a new bake its look is read back: the bake draws in a later frame.</summary>
+  const int CheckFrames = 20;
+
+  static readonly HashSet<string> FailTold = new();
+  static int _checkedLogs;
+  static float _retryAt;
+  static int _retries;
+
+  /// <summary>A bake failed: said once per piece and cause, the piece shown in its own look, and tried again (Tick).</summary>
+  internal static void Failed(Mounted m, Exception e)
+  {
+    if (FailTold.Add(m.Pack.Id + "|" + e.Message))
+    {
+      Plugin.Logger.LogWarning($"Armoury: {m.Pack.Id}: painting it failed, shown in its own colours: {e}");
+    }
+    try
+    {
+      if (m.Alive && m.Look != null && !m.Look.WasCollected)
+      {
+        OwnLook(m);
+        m.Renderer.sharedMaterial = m.Look;
+        Cutout.Sync(m);
+      }
+    }
+    catch (Exception x)
+    {
+      Plugin.Logger.LogWarning($"Armoury: {m.Pack.Id}: its own look: {x.Message}");
+    }
+    if (_retries < 5)
+    {
+      _retries++;
+      _retryAt = Time.unscaledTime + 1f;
+    }
+  }
+
+  /// <summary>A piece just went on: failed bakes may be tried again.</summary>
+  internal static void Fresh() => _retries = 0;
+
+  /// <summary>Every frame: a failed bake again (five times at most, a second apart), and new bakes checked.</summary>
+  internal static void Tick()
+  {
+    if (_retryAt > 0f && Time.unscaledTime >= _retryAt)
+    {
+      _retryAt = 0f;
+      SceneHooks.BakeAsked = true;
+      Auto = true;
+    }
+    foreach (var m in Mounts.List)
+    {
+      if (m.CheckAt > 0 && Time.frameCount >= m.CheckAt && m.Alive)
+      {
+        m.CheckAt = 0;
+        CheckLook(m);
+        return;
+      }
+    }
+  }
+
+  /// <summary>
+  /// Dec 26 (Nexus reports: helmets invisible without DoW4 Painter): the baked colour and mask maps read back small. Both
+  /// empty: the bake drew nothing; it runs once more, and then the piece keeps its own look rather than an empty one. The
+  /// first ones of a session go in the log, so a player's log says whether the paint arrived.
+  /// </summary>
+  static void CheckLook(Mounted m)
+  {
+    var (colour, colourNote) = Sum(m.Look, "_BaseColorMap", true);
+    var (mask, maskNote) = Sum(m.Look, "_MaskMap", false);
+    var empty = colour == 0 && mask == 0;
+    if (empty || _checkedLogs < 5)
+    {
+      _checkedLogs++;
+      var mat = m.Renderer.sharedMaterial;
+      Plugin.Logger.LogInfo($"Armoury: {m.Pack.Id}: paint {(empty ? "EMPTY" : "arrived")} (colour {colourNote}; mask {maskNote}); "
+        + $"drawn {m.Renderer.enabled && m.Go.activeInHierarchy}, on camera {m.Renderer.isVisible}, layer {m.Go.layer}, light layers {m.Renderer.renderingLayerMask}, "
+        + $"material {(mat != null ? mat.shader.name + " queue " + mat.renderQueue : "none")}, DoW4 Painter {(Share.Painter ? "on" : "not loaded")}");
+    }
+    if (!empty)
+    {
+      m.Blank = 0;
+      return;
+    }
+    if (++m.Blank == 1)
+    {
+      SceneHooks.BakeAsked = true;
+      return;
+    }
+    Plugin.Logger.LogWarning($"Armoury: {m.Pack.Id}: the Painter's bake drew nothing on it twice: shown in its own colours");
+    OwnLook(m);
+    m.Renderer.sharedMaterial = m.Look;
+    Cutout.Sync(m);
+  }
+
+  /// <summary>The sum of a map's channels (the colour map's without alpha) over 32 x 32 samples, and a note.</summary>
+  static (long Sum, string Note) Sum(Material look, string name, bool colour)
+  {
+    var tex = look != null && !look.WasCollected ? look.GetTexture(name) : null;
+    if (tex == null || tex.WasCollected)
+    {
+      return (0, "none");
+    }
+    long r = 0, g = 0, b = 0, a = 0;
+    var px = WearMatch.Read(tex, 32, 32, colour);
+    foreach (var c in px)
+    {
+      r += c.r;
+      g += c.g;
+      b += c.b;
+      a += c.a;
+    }
+    var n = Math.Max(1, px.Length);
+    return (r + g + b + (colour ? 0 : a), $"{tex.width}x{tex.height} mean {r / n},{g / n},{b / n},{a / n}");
   }
 
   static readonly HashSet<string> MipsTold = new();
@@ -209,7 +327,20 @@ internal static class Bake
     var o = new List<string>();
     foreach (var m in Mounts.List.ToArray())
     {
-      o.Add(Run(m, mode, src, stack, painted, selected));
+      // Dec 26: a piece that can't be baked keeps its own look; the others still get their paint.
+      try
+      {
+        // a toggle only hides parts of the unit: nothing of it is drawn
+        if (!GameParts.IsToggle(m.Pack.Id))
+        {
+          o.Add(Run(m, mode, src, stack, painted, selected));
+        }
+      }
+      catch (Exception e)
+      {
+        Failed(m, e);
+        o.Add($"{m.Pack.Id}: {e.Message}");
+      }
     }
     return o.Count == 0 ? "nothing mounted" : string.Join("\n", o);
   }

@@ -452,6 +452,7 @@ internal static class Posed
         if (!Temp.TryGetValue(id, out mesh) || mesh == null || mesh.WasCollected)
         {
           mesh = new Mesh();
+          KeptAssets.Keep(mesh);
           Temp[id] = mesh;
         }
         smr.BakeMesh(mesh, true);
@@ -750,9 +751,9 @@ internal static class BoneMap
   static void Measure(Skin s, double budgetMs)
   {
     var watch = Stopwatch.StartNew();
-    _temp ??= new Mesh { name = "Armoury_bonemap" };
+    KeptAssets.Scratch(ref _temp, "Armoury_bonemap");
     s.R.BakeMesh(_temp, true);
-    var before = _temp.vertices.AsSpan().ToArray();
+    var before = _temp!.vertices.AsSpan().ToArray();
     if (before.Length != s.Most.Length)
     {
       // Another mesh on the skin (a LOD or a swap): start over with its size.

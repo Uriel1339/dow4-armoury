@@ -9,6 +9,48 @@ using Object = UnityEngine.Object;
 
 namespace DoW4.Armoury;
 
+/// <summary>
+/// Dec 26 (Nexus reports: helmets invisible without DoW4 Painter): a piece's meshes, maps and paint data are only held by
+/// the mod, which Unity's clean-up of unused assets doesn't see (it looks from the scene and the game's own fields): a
+/// scene change could destroy them under the piece. The flag keeps them until Mounts.Remove destroys them.
+/// </summary>
+internal sealed class KeptAssets : List<Object>
+{
+  internal new void Add(Object o)
+  {
+    Keep(o);
+    base.Add(o);
+  }
+
+  internal static void Keep(Object? o)
+  {
+    if (o != null && !o.WasCollected)
+    {
+      o.hideFlags |= HideFlags.DontUnloadUnusedAsset;
+    }
+  }
+
+  /// <summary>A mesh used again and again (BakeMesh copies): made when missing or destroyed ("??=" doesn't see a
+  /// destroyed one: "ArgumentNullException: mesh" out of BakeSpace.Apply in the log, Dec 26).</summary>
+  internal static Mesh Scratch(ref Mesh? mesh, string name)
+  {
+    if (mesh is null || mesh.WasCollected || mesh == null)
+    {
+      mesh = new Mesh { name = name };
+      Keep(mesh);
+    }
+    return mesh;
+  }
+}
+
+/// <summary>The Painter's paint data isn't there yet: the piece waits and goes on by itself.</summary>
+internal sealed class NotReadyException : InvalidOperationException
+{
+  internal NotReadyException() : base("no Painter baker yet (material types unknown)")
+  {
+  }
+}
+
 /// <summary>A piece on a model: a plain MeshRenderer under one bone, so it follows the animation; a skinned piece
 /// (part.json "skin") a SkinnedMeshRenderer on the unit's own bones.</summary>
 internal sealed class Mounted
@@ -50,6 +92,9 @@ internal sealed class Mounted
   public (Vector3 Up, float Min)? HideAbove;
   /// <summary>With HideAbove on the Company Master: only inside the piece's own reach (Hide.Rule.Within).</summary>
   public Bounds? HideWithin;
+  /// <summary>With HideAbove on the Company Master's head: the material types HideAbove counts for; the head's others go
+  /// whole (Hide.Rule.Edge).</summary>
+  public HashSet<int>? HideEdge;
   public Mesh BakeMesh = null!;
   public int[] TrianglesPerType = Array.Empty<int>();
   public string[] TypeNames = Array.Empty<string>();
@@ -83,7 +128,11 @@ internal sealed class Mounted
   public ModelRenderTexture? Rt;
   /// <summary>The piece's position map for its bakes (BakeSpace.Begin; in Owned).</summary>
   public RenderTexture? PosRt;
-  public readonly List<Object> Owned = new();
+  public readonly KeptAssets Owned = new();
+  /// <summary>Dec 26 (Bake.CheckLook): the frame its baked look is read back at (0: nothing to check), and how often it
+  /// came out empty.</summary>
+  public int CheckAt;
+  public int Blank;
   public bool Alive => Go != null && !Go.WasCollected;
   /// <summary>A clicked spot (0.4.0): Frame is then the surface's turn in the bone's axes and Surface the spot in it.</summary>
   public bool Custom => MountName == Mounts.Custom;
@@ -269,6 +318,7 @@ internal static class Mounts
   internal static string Add(Pack pack, string mountName, string paintAs = "")
   {
     var model = Model ?? throw new InvalidOperationException("no Painter model on show");
+    Skeleton();
     if (mountName == "")
     {
       mountName = pack.Mount;
@@ -277,14 +327,19 @@ internal static class Mounts
     {
       throw new InvalidOperationException("unknown mount " + mountName + " (" + string.Join(", ", Table.Keys) + ")");
     }
-    var bone = BoneOf(model, spec.Bone) ?? (pack.Skin != null ? model : null)
-      ?? throw new InvalidOperationException("no bone " + spec.Bone + " on " + model.name);
+    var bone = BoneOf(model, spec.Bone) ?? (pack.Skin != null ? model : null);
+    // Dec 25 (Andreas: players kitbash by hand with size and position; the panel offers every piece the unit type
+    // allows): a unit without the mount's bone (a helmet on a Drop Pod) gets the piece at its hip, or its root, with no
+    // search, to move and size from there.
+    var loose = bone == null;
+    bone ??= Find(model, "Hip_JNT") ?? model;
     var names = TypeNames();
     if (names.Length == 0)
     {
-      throw new InvalidOperationException("no Painter baker yet (material types unknown)");
+      throw new NotReadyException();
     }
     var m = Create(pack, model, bone, mountName, paintAs, names);
+    Step = "finding its place";
     if (pack.Skin != null)
     {
       return Skin(m) + Shrink(m);
@@ -292,8 +347,8 @@ internal static class Mounts
     m.Face = FaceOf(pack, mountName);
     var face = m.Face;
     // A mount without a search (cockpit): the piece's origin on the bone, in the model's own axes.
-    var still = spec.Radius <= 0f && spec.Reach <= 0f && pack.Replaces == "";
-    var (frame, surface, how, on) = InDefaultPose(model, () => pack.Replaces != "" ? LocateWhole(pack, model, bone)
+    var still = loose || spec.Radius <= 0f && spec.Reach <= 0f && pack.Replaces == "";
+    var (frame, surface, how, on) = InDefaultPose(model, () => !loose && pack.Replaces != "" ? LocateWhole(pack, model, bone)
       : still ? (Quaternion.Inverse(bone.rotation) * model.rotation, Vector3.zero, "the model's axes", "the bone (no search)")
       : Locate(pack, model, spec, bone, face));
     m.Frame = frame;
@@ -329,6 +384,32 @@ internal static class Mounts
       return false;
     }
     return HasBone(model, spec.Bone) || spec.Bone == "helmet_JNT" && HasBone(model, "head_JNT");
+  }
+
+  static string _skeletonTold = "";
+
+  /// <summary>
+  /// Dec 26 (Nexus: helmets invisible, wings and cloak buttons dead without DoW4 Painter): the game strips the skeletons
+  /// off its models ("optimize game objects"), so the model on show has no head or hip to put anything on. DoW4 Painter
+  /// brings them back for its own Studio; alone, pieces ended up on the ground between the feet. The Armoury does it
+  /// itself now, once a model (a no-op when DoW4 Painter was first).
+  /// </summary>
+  internal static void Skeleton()
+  {
+    if (Model is not { } model || Animator?.Component is not { } animator || animator.WasCollected || animator.hasTransformHierarchy
+      || !(animator.transform == model || animator.transform.IsChildOf(model)))
+    {
+      return;
+    }
+    AnimatorUtility.DeoptimizeTransformHierarchy(animator.gameObject);
+    // The names read from the stripped model are of no use any more.
+    _namesOf = IntPtr.Zero;
+    if (_skeletonTold == "")
+    {
+      _skeletonTold = model.name;
+      Plugin.Logger.LogInfo($"Armoury: skeleton brought back on {model.name} (the game strips it; DoW4 Painter {(Share.Painter ? "on" : "not loaded")}), "
+        + $"{animator.GetComponentsInChildren(Il2CppType.Of<Transform>(), true).Length} transforms, done: {animator.hasTransformHierarchy}");
+    }
   }
 
   static IntPtr _namesOf;
@@ -564,7 +645,18 @@ internal static class Mounts
         var up = model.InverseTransformDirection(Vector3.up).normalized;
         var low = Bottom(m, model, up) - 0.01f;
         m.HideAbove = (up, low);
-        if (HideWithinOn.Any(u => arche == u || arche.StartsWith(u + "_", StringComparison.Ordinal)) && Reach(m, model) is { } reach)
+        var within = HideWithinOn.Any(u => arche == u || arche.StartsWith(u + "_", StringComparison.Ordinal));
+        if (within && InHeadsPlace(pack) && Find(model, "head_JNT") is { } headJoint)
+        {
+          // Dec 26 (Nexus: "the entirety of Company Master's face/gear is not removed"): the box kept what stuck out of
+          // the piece: nose, chin, eyepiece, collar. His head part (1,597 triangles, read from his mesh) is the face,
+          // the hair, the eyepiece rig and its cloth collar, all of which go; the cowl round them is his torso part. Its
+          // bare chest and the neck seal stay below the piece (and below his chin), or one looks into the armour.
+          var chin = Vector3.Dot(model.InverseTransformPoint(headJoint.position), up) - 0.13f;
+          m.HideAbove = (up, Math.Min(low, chin));
+          m.HideEdge = new[] { "skin", "rubber_1" }.Select(Hide.MaterialOf).Where(k => k >= 0).ToHashSet();
+        }
+        else if (within && Reach(m, model) is { } reach)
         {
           // Sideways and front to back the piece's own size plus 2 cm, upwards without end.
           reach.Expand(new Vector3(0.04f, 0f, 0.04f));
@@ -572,7 +664,7 @@ internal static class Mounts
           m.HideWithin = reach;
         }
       }
-      hidden = ", hid " + Hide.Apply(model, Hide.PartsOf(all), pack.Id, Hide.MatsOf(all), pack.ReplacesUv, m.HideAbove, m.HideWithin)
+      hidden = ", hid " + Hide.Apply(model, Hide.PartsOf(all), pack.Id, Hide.MatsOf(all), pack.ReplacesUv, m.HideAbove, m.HideWithin, edge: m.HideEdge)
         + (m.HideAbove is { } ha ? $" (above {ha.Min:0.00} m)" : "");
     }
     else if (pack.ReplacesBones.Length > 0)
@@ -925,11 +1017,12 @@ internal static class Mounts
   internal static string AddAt(Pack pack, string boneName, Vector3 at, Quaternion rot, string paintAs = "")
   {
     var model = Model ?? throw new InvalidOperationException("no Painter model on show");
+    Skeleton();
     var bone = Find(model, boneName) ?? throw new InvalidOperationException("no bone " + boneName + " on " + model.name);
     var names = TypeNames();
     if (names.Length == 0)
     {
-      throw new InvalidOperationException("no Painter baker yet (material types unknown)");
+      throw new NotReadyException();
     }
     var m = Create(pack, model, bone, Custom, paintAs, names);
     SetSpot(m, bone, at, rot);
@@ -1165,10 +1258,36 @@ internal static class Mounts
     }
   }
 
+  /// <summary>The piece being put on (from Create until Picks.Put is done with it) and what is being done to it.</summary>
+  internal static Mounted? Making;
+  internal static string Step = "";
+
+  /// <summary>Dec 26: putting a piece on failed half way: what was made of it goes and what it hid comes back, so the
+  /// unit keeps its own head instead of an empty collar.</summary>
+  internal static void Undo()
+  {
+    var m = Making;
+    Making = null;
+    if (m == null)
+    {
+      return;
+    }
+    try
+    {
+      Remove(m);
+    }
+    catch (Exception e)
+    {
+      Plugin.Logger.LogWarning($"Armoury: {m.Pack.Id}: taking the unfinished piece off: {e}");
+    }
+  }
+
   /// <summary>The piece's object with its meshes and a copy of the body's material, not yet placed.</summary>
   static Mounted Create(Pack pack, Transform model, Transform bone, string mountName, string paintAs, string[] names)
   {
     var m = new Mounted { Pack = pack, MountName = mountName, Bone = bone, Model = model, TypeNames = names, PaintAs = paintAs };
+    Making = m;
+    Step = "building its mesh";
     var remap = paintAs != "" ? Paints.Split(paintAs, Unpainted(pack)) : new Dictionary<string, string>();
     // Cloth the player left on "auto" takes a layer of the scheme (Andreas, Dec 16): PartNumbers.LinkCloth.
     PartNumbers.LinkCloth(m, remap);
@@ -1836,6 +1955,10 @@ internal static class Mounts
   /// <summary>Pieces whose model went away (another unit, the Painter closed) are cleaned up.</summary>
   internal static void Tick()
   {
+    if (SceneHooks.PainterOpen)
+    {
+      Skeleton();
+    }
     for (var i = List.Count - 1; i >= 0; i--)
     {
       var m = List[i];
@@ -1882,7 +2005,7 @@ internal static class Mounts
       if (m.Pack.Skin != null)
       {
         var all = Crewed(m.Pack.Replaces + (m.Pack.ReplacesAlso != "" ? "," + m.Pack.ReplacesAlso : ""), CrewOf(m.Pack));
-        Plugin.Logger.LogInfo($"Armoury: {m.Pack.Id} hid again once the unit's paint data was ready: {Hide.Apply(model, Hide.PartsOf(all), m.Pack.Id, Hide.MatsOf(all), m.Pack.ReplacesUv, m.HideAbove, m.HideWithin)}");
+        Plugin.Logger.LogInfo($"Armoury: {m.Pack.Id} hid again once the unit's paint data was ready: {Hide.Apply(model, Hide.PartsOf(all), m.Pack.Id, Hide.MatsOf(all), m.Pack.ReplacesUv, m.HideAbove, m.HideWithin, edge: m.HideEdge)}");
         continue;
       }
       var (frame, surface, how, on) = InDefaultPose(model, () => LocateWhole(m.Pack, model, m.Bone));

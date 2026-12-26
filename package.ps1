@@ -69,8 +69,9 @@ if ($release.optional_files) {
   }
 }
 # The optional zip's name for a group ("" when the group ships in the main zip).
-function Get-OptionalZip([string]$group) { if ($optional.Contains($group)) { "$($optional[$group])-$version.zip" } else { "" } }
+# 0.4.7: it carries the pack set's version: with no piece changed, the optional file of that release stays the current one.
 $packsVersion = [string]$release.packs_version
+function Get-OptionalZip([string]$group) { if ($optional.Contains($group)) { "$($optional[$group])-$packsVersion.zip" } else { "" } }
 if ($packsVersion -notmatch '^\d+\.\d+\.\d+$') { throw "release.json has no packs_version (x.y.z)" }
 if ([version]$packsVersion -gt [version]$version) { throw "release.json packs_version $packsVersion is newer than $version" }
 $both = @($first | Where-Object { $devOnly -contains $_ })
@@ -231,7 +232,7 @@ function Get-GroupLine([string]$g) {
 
 # README.txt and CREDITS.txt with this version's groups.
 $groupText = ($first | ForEach-Object { Get-GroupLine $_ }) -join "`r`n"
-$readme = (Get-Content (Join-Path $root "package\README.txt") -Raw).Replace("{{VERSION}}", $version).Replace("{{GROUPS}}", $groupText)
+$readme = (Get-Content (Join-Path $root "package\README.txt") -Raw).Replace("{{VERSION}}", $version).Replace("{{PACKS}}", $packsVersion).Replace("{{GROUPS}}", $groupText)
 $credits = (Get-Content (Join-Path $root "package\CREDITS.txt") -Raw).Replace("{{VERSION}}", $version)
 $readmePath = Join-Path $build "README.txt"
 $creditsPath = Join-Path $build "CREDITS.txt"
@@ -282,6 +283,11 @@ foreach ($g in $optional.Keys) {
   $verPath = Join-Path $build "packs-version-$tag.txt"
   [IO.File]::WriteAllText($verPath, $packsVersion)
   $oz = Join-Path $dist (Get-OptionalZip $g)
+  if ($packsVersion -ne $version -and (Test-Path $oz)) {
+    # Its pieces were compared with this release's above: the uploaded file stays as it is.
+    $optZips += [pscustomobject]@{ Group = $g; Path = $oz; Name = (Split-Path $oz -Leaf); Packs = $packs; Version = $verName; Hash = "" }
+    continue
+  }
   Remove-Item $oz -Force -ErrorAction SilentlyContinue
   $archive = [IO.Compression.ZipFile]::Open($oz, [IO.Compression.ZipArchiveMode]::Create)
   try {
@@ -363,7 +369,7 @@ if ($Notes -ne "") { $body = (Get-Content $Notes -Raw).Trim() + "`n`n" }
 $groupList = ($first | ForEach-Object { Get-GroupLine $_ }) -join "`n"
 $optionalText = ($optZips | ForEach-Object {
     $label = if ($experimental -contains $_.Group) { "$($_.Group) (Experimental)" } else { $_.Group }
-    "`n`n**Optional file:** $label is a separate download on the same Nexus Mods page (``$($_.Name)``, $($_.Packs.Count) pieces). It needs DoW4 Armoury $version or later: extract it into the same folder after the main file. Without it, the panel shows the group's heading and says it isn't installed."
+    "`n`n**Optional file:** $label is a separate download on the same Nexus Mods page (``$($_.Name)``, $($_.Packs.Count) pieces). It needs DoW4 Armoury $packsVersion or later: extract it into the same folder after the main file. Without it, the panel shows the group's heading and says it isn't installed."
   }) -join ""
 $optionalSha = ($optZips | ForEach-Object { "`n- ``$($_.Name)``: ``$($_.Hash)``" }) -join ""
 $body += @"
