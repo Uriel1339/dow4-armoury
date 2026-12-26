@@ -12,17 +12,20 @@ GROUPS IN THIS VERSION
 {{GROUPS}}
 
 The panel lists only the groups that have a piece for the unit on show (the Cockpit shows on the
-Warsuit and the Scout Sentinel, the helmets and heads on Space Marines). ZC helmets are Star Wars
-Zero Company helmets (clone troopers and more) sized for Space Marines.
+Warsuit and the Scout Sentinel, the helmets and heads on Space Marines, the Ork parts on Orks).
+ZC helmets are Star Wars Zero Company helmets (clone troopers and more) sized for Space Marines.
 SM2 HERO HELMETS and SM2 SCOUT HELMETS hold the open hero helmets, hoods and masks: they put a DoW4
 head on under themselves (Cassius unless you pick another from DoW4 Heads).
 SM2 Pauldrons (Experimental): left and right shoulder pads. Their paint zones aren't finished on
 every pad yet, so some trims, emblems or panels share a colour they shouldn't. They are an optional
 file on Nexus Mods, not in this zip: DoW4 Armoury - SM2 Pauldrons (Experimental) on the Files tab.
 Without it the panel shows the group on Space Marines with a note that it's a separate download.
-DoW4 Pauldrons hold no files: the mod reads the hero pauldrons (Chaplain, Chief Librarian, Phobos
-Captain, Terminator Captain) from your own game while it runs and keeps a copy in
-BepInEx\cache\DoW4Armoury on your PC.
+With it, this zip adds the two Deathwatch pads for the right shoulder too (the left ones, turned).
+DoW4 Pauldrons and DoW4 Ork Parts hold no files: the mod reads them from your own game while it runs
+and keeps a copy in BepInEx\cache\DoW4Armoury on your PC. DoW4 Pauldrons are the hero pauldrons
+(Chaplain, Chief Librarian, Phobos Captain, Terminator Captain). DoW4 Ork Parts are Buzzsnap's head,
+back banner, bionic left arm and waist skulls for your other Orks, riders and crews included; each
+Ork lists the ones that fit it. The first time, they take a moment to load.
 
 
 HOW TO USE IT
@@ -54,8 +57,9 @@ INSTALL
 2. Extract this zip into the folder that contains DawnOfWar4.exe
    (Steam: right-click Dawn of War IV > Manage > Browse local files).
    The files go to BepInEx\plugins\DoW4.Armoury.
-3. Optional: extract DoW4-Armoury-SM2-Pauldrons-{{PACKS}}.zip into the same folder for the SM2
-   pads. It needs DoW4 Armoury {{PACKS}} or later and replaces none of this zip's files.
+3. Optional: extract DoW4-Armoury-SM2-Pauldrons-{{PADS}}.zip into the same folder for the SM2
+   pads. It needs DoW4 Armoury {{PADS}} or later and replaces none of this zip's files. The
+   pads are the same since {{PADS}}: if you have that file, there's nothing to download again.
 4. Start the game and open the Painter.
 
 Updating: extract the new zip over the old version. Your picks stay.

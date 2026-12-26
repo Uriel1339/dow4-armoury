@@ -51,10 +51,11 @@ internal static class Slots
     }
     if (GameParts.Owns(id))
     {
-      // DoW4 Pauldrons: one a side (GameParts.SameSlot); the toggles hide parts of one unit and take no place.
+      // DoW4 Pauldrons: one a side (GameParts.SameSlot); the toggles hide parts of one unit and take no place. Buzzsnap's head
+      // and arm take the head's and the left arm's; his banner and skulls layer.
       var side = GameParts.SameSlot(id, "hero-pauldron-chaplain-l") ? "shoulder_left"
-        : GameParts.SameSlot(id, "hero-pauldron-chaplain-r") ? "shoulder_right" : "";
-      r = new Rule(side != "" ? new[] { side } : Array.Empty<string>(), "", true, null, false, 1f);
+        : GameParts.SameSlot(id, "hero-pauldron-chaplain-r") ? "shoulder_right" : GameParts.PlaceTaken(id);
+      r = new Rule(side != "" ? new[] { side } : Array.Empty<string>(), "", true, null, GameParts.CoversHead(id), 1f);
     }
     else
     {

@@ -81,6 +81,11 @@ internal static class Hide
     /// <summary>Bone rules (Dec 20, hero pauldrons; part.json "replaces_bones"): every triangle that follows these bones
     /// (and those under them) alone, whatever its part. Null: a part rule.</summary>
     public Transform[]? Bones;
+    /// <summary>Bone rules (Dec 26, Buzzsnap's head and arm): the share of the bones, less Except's, from which all three
+    /// corners make a triangle count; and body parts hidden whole with them.</summary>
+    public float Least = Full;
+    public Transform[] Except = Array.Empty<Transform>();
+    public HashSet<int>? Also;
     /// <summary>Per hidden part: the world centres of its hidden triangles (the piece sits on the first placing part
     /// that has any on the variant on show).</summary>
     public Dictionary<int, List<Vector3>> At = new();
@@ -280,15 +285,9 @@ internal static class Hide
   internal static string[]? PartNames()
   {
     var arche = Mounts.Scene?._archetype;
-    var map = arche?.BodyPartMapping;
-    if (map == null)
+    if (Strings(arche?.BodyPartMapping) is not { } names)
     {
       return null;
-    }
-    var names = new string[map.Length];
-    for (var i = 0; i < map.Length; i++)
-    {
-      names[i] = map[i] ?? "";
     }
     if (Unnamed.TryGetValue(arche!.Identifier ?? "", out var fill))
     {
@@ -299,6 +298,21 @@ internal static class Hide
           names[i] = name;
         }
       }
+    }
+    return names;
+  }
+
+  /// <summary>A part list as plain strings.</summary>
+  internal static string[]? Strings(Il2CppStringArray? map)
+  {
+    if (map == null)
+    {
+      return null;
+    }
+    var names = new string[map.Length];
+    for (var i = 0; i < map.Length; i++)
+    {
+      names[i] = map[i] ?? "";
     }
     return names;
   }
@@ -417,6 +431,28 @@ internal static class Hide
     return Rebuild(model);
   }
 
+  /// <summary>The same from a smaller share of the bones up, less what follows the except bones, and with whole body parts
+  /// (Dec 26, Buzzsnap's pieces: another Ork's head fades into his body at the neck, his arm at the elbow).</summary>
+  internal static string ApplyBones(Transform model, Transform[] bones, string key, float least, Transform[] except, List<int> also)
+  {
+    if (bones.Length == 0 && also.Count == 0)
+    {
+      Rules.Remove(key);
+      return "nothing";
+    }
+    Rules[key] = new Rule { Bones = bones, Least = least, Except = except, Also = also.ToHashSet(),
+      Text = string.Join("+", bones.Select(b => "bone " + b.name).Concat(also.Select(p => "part " + p))) };
+    return Rebuild(model);
+  }
+
+  /// <summary>The body part and material type at texture coordinates of a skin of the unit (-1 uncovered); null without
+  /// its part mask.</summary>
+  internal static Func<Vector2, (int Part, int Material)>? PairsOf(Transform model, SkinnedMeshRenderer r) =>
+    MaskFor(Masks(model), MeshKey(r.sharedMesh.name), r) is { } mask ? mask.At : null;
+
+  /// <summary>The same from a part map itself (a model that isn't on show, GameParts.Load.cs).</summary>
+  internal static Func<Vector2, (int Part, int Material)> PairsIn(Texture mask) => Mask.Read(mask).At;
+
   /// <summary>A full weight: the vertex moves the whole metre with the bone (float error aside).</summary>
   internal const float Full = 0.985f;
 
@@ -456,6 +492,44 @@ internal static class Hide
       bone.localPosition = lp;
       Object.Destroy(temp);
     }
+  }
+
+  static readonly Dictionary<(IntPtr Skin, IntPtr Bone), float[]> Sharing = new();
+
+  /// <summary>The skin's vertices whose share of a rule's bones, less its except bones, is at least its Least (the shares
+  /// are cached per skin and bone).</summary>
+  static bool[]? Sharers(SkinnedMeshRenderer r, Rule rule, Vector3[] before)
+  {
+    float[]? Of(Transform bone)
+    {
+      if (bone == null || bone.WasCollected)
+      {
+        return null;
+      }
+      var key = (r.Pointer, bone.Pointer);
+      if (!Sharing.TryGetValue(key, out var w) || w.Length != before.Length)
+      {
+        w = Follows(r, bone, before);
+        if (w != null)
+        {
+          Sharing[key] = w;
+        }
+      }
+      return w;
+    }
+    var sum = new float[before.Length];
+    foreach (var (bone, sign) in rule.Bones!.Select(b => (b, 1f)).Concat(rule.Except.Select(b => (b, -1f))))
+    {
+      if (Of(bone) is not { } w)
+      {
+        continue;
+      }
+      for (var i = 0; i < sum.Length; i++)
+      {
+        sum[i] += w[i] * sign;
+      }
+    }
+    return sum.Select(x => x >= rule.Least).ToArray();
   }
 
   /// <summary>The skin's vertices that follow any of the bones fully (cached per skin and bone).</summary>
@@ -842,6 +916,7 @@ internal static class Hide
   {
     Rules.Clear();
     Riders.Clear();
+    Sharing.Clear();
     Restore();
     _model = 0;
     _holdUntil = 0f;
@@ -908,7 +983,7 @@ internal static class Hide
       }
       Vector3[] pv = posed.vertices;
       var toWorld = SkinToWorld(r);
-      var riding = rules.Select(x => x.Bones != null ? Riding(r, x.Bones, pv) : null).ToArray();
+      var riding = rules.Select(x => x.Bones == null ? null : x.Least < Full ? Sharers(r, x, pv) : Riding(r, x.Bones, pv)).ToArray();
       var subs = posed.subMeshCount;
       var keeps = new int[subs][];
       var tris = new int[subs][];
@@ -947,7 +1022,7 @@ internal static class Hide
             var rule = rules[k];
             if (rule.Bones != null)
             {
-              if (riding[k] is not { } on || !on[a] || !on[b] || !on[d])
+              if ((riding[k] is not { } on || !on[a] || !on[b] || !on[d]) && !(part >= 0 && rule.Also != null && rule.Also.Contains(part)))
               {
                 continue;
               }
@@ -1011,7 +1086,7 @@ internal static class Hide
             {
               rules[h].Sum += w;
               rules[h].Count++;
-              if (rules[h].Parts != null)
+              if (rules[h].Parts != null || rules[h].Also != null)
               {
                 if (!rules[h].At.TryGetValue(part, out var pts))
                 {

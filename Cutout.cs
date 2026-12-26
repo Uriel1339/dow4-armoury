@@ -228,7 +228,7 @@ internal static class Cutout
   {
     var o = new List<string>();
     var model = Mounts.Model;
-    var body = model?.GetComponentInChildren<SkinnedMeshRenderer>();
+    var body = Mounts.BodyOf(model);
     if (body?.sharedMaterial is { } bm)
     {
       o.Add(Describe(bm, "alpha|cut|clip|cull|double|dissolve|surface|blend|zwrite|ztest|transp|stencil|queue"));

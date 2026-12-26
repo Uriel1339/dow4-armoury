@@ -23,7 +23,8 @@ list brings it back as it was.
 panel heads them "(Experimental)", and package.ps1 says so in the README.txt and release notes group lists.
 
 `release.json` `optional_files` (0.4.5) maps shipped groups to an optional Nexus Mods file of their own: package.ps1
-leaves them out of the main zip and writes `dist\<zip>-<version>.zip` per group, the group's packs in the same
+leaves them out of the main zip and writes `dist\<zip>-<version>.zip` per group (`version` is the file's own: while its
+pieces stay the same, the uploaded file does too, whatever the main zip's version), the group's packs in the same
 `BepInEx\plugins\DoW4.Armoury\parts` layout plus `parts\packs-version-<name>.txt` (no DLL, no README, nothing the main
 zip holds). With none of the group's pieces installed, the panel still shows its heading on the unit types in `units`
 that have the stock part in `replaces`, with a note to download it separately on Nexus Mods. The note is static text:
@@ -38,6 +39,7 @@ Shipped `part.json` copies lose the study packs' old "LOCAL USE ONLY" notes; the
 | Arms | Cadian Guardsman arms | Dawn of War IV's models |
 | Cockpit | Sentinel dashboard on the Warsuit, Warsuit pilot in the Scout Sentinel | Dawn of War IV's models |
 | DoW4 Heads | Space Marine heads | Dawn of War IV's models |
+| DoW4 Ork Parts | Buzzsnap's head, back banner, bionic left arm and waist skulls, on other Orks | read from the player's own game at runtime, no files |
 | SM2 CHAPTER HELMETS, SM2 HELMETS | Space Marine 2 helmets | converted from Space Marine 2's models |
 | SM2 HERO HELMETS, SM2 SCOUT HELMETS | Space Marine 2 open hero helmets, sniper helmets, hoods and masks (a DoW4 head goes on under them) | converted from Space Marine 2's models |
 | ZC helmets | Star Wars Zero Company full helmets sized for Space Marines | converted from Star Wars Zero Company's models |

@@ -341,6 +341,12 @@ internal static class PartNumbers
         return lp;
       }
     }
+    // Dec 26 (Buzzsnap's pieces): the unit's part they hide most of, or hang at.
+    if (GameParts.PaintUnder(m.Pack.Id) is var gp and >= 0)
+    {
+      how = $"in the place of part {gp}";
+      return gp;
+    }
     // Out of the surface: a named mount's search direction in the unit's axes as the bone carries them; for a clicked
     // spot the frame is the surface's own (+Z out), which DirOf gives as +Z.
     var outward = (m.Bone.rotation * m.Frame * Mounts.DirOf(m.MountName)).normalized;

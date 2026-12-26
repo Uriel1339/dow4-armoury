@@ -322,7 +322,7 @@ internal static class Picks
     {
       _listChanged = false;
       _listed = !Directory.Exists(Pack.Root) ? Array.Empty<string>() : Directory.GetDirectories(Pack.Root)
-        .Where(d => File.Exists(Path.Combine(d, "part.json")))
+        .Where(d => File.Exists(Path.Combine(d, "part.json")) && !Pack.Orphan(d))
         .Select(Path.GetFileName)
         .OfType<string>()
         .ToArray();
@@ -1158,8 +1158,8 @@ internal static class Picks
   {
     if (GameParts.Owns(id))
     {
-      // built in (GameParts): no part.json, covers no head
-      return (false, new Dictionary<string, float>(), new Dictionary<string, (float, Vector3, Vector3, Vector3)>());
+      // built in (GameParts): no part.json, covers no head but Buzzsnap's; its fits are in FitOn
+      return (GameParts.CoversHead(id), new Dictionary<string, float>(), new Dictionary<string, (float, Vector3, Vector3, Vector3)>());
     }
     if (!HeadCache.TryGetValue(id, out var r))
     {
@@ -1216,6 +1216,10 @@ internal static class Picks
     if (archetype == "")
     {
       return null;
+    }
+    if (GameParts.Owns(id))
+    {
+      return GameParts.FitOn(id, archetype);
     }
     var best = "";
     (float Size, Vector3 Move, Vector3 Turn, Vector3 NeckTurn)? found = null;

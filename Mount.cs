@@ -595,6 +595,13 @@ internal static class Mounts
         + (turn != Vector3.zero ? FormattableString.Invariant($" turned ({turn.x:0}, {turn.y:0}, {turn.z:0})") : "")
         + (hasNeck ? FormattableString.Invariant($" neck turned ({neck.x:0}, {neck.y:0}, {neck.z:0})") : "");
     }
+    for (var i = 0; i < binds.Length && i < spec.Curl.Length; i++)
+    {
+      if (bones[i].Pointer != Joint(spec.Joints[i])?.Pointer)
+      {
+        binds[i] *= spec.Curl[i];
+      }
+    }
     var lod = pack.Lod0;
     var weights = new BoneWeight[lod.Vertices];
     var count = spec.Joints.Length;
@@ -667,9 +674,9 @@ internal static class Mounts
       hidden = ", hid " + Hide.Apply(model, Hide.PartsOf(all), pack.Id, Hide.MatsOf(all), pack.ReplacesUv, m.HideAbove, m.HideWithin, edge: m.HideEdge)
         + (m.HideAbove is { } ha ? $" (above {ha.Min:0.00} m)" : "");
     }
-    else if (pack.ReplacesBones.Length > 0)
+    else if (HidesBones(pack))
     {
-      hidden = ", hid " + Hide.ApplyBones(model, BonesOf(m), pack.Id);
+      hidden = ", hid " + HideBonesOf(m);
     }
     List.Add(m);
     return $"skinned {pack.Id} onto {count - missing.Count} of {count} {(crew != "" ? crew + " " : "")}bones of {model.name}"
@@ -678,8 +685,20 @@ internal static class Mounts
   }
 
   /// <summary>The unit's bones a piece's "replaces_bones" names (rider_ ones on a bike).</summary>
-  internal static Transform[] BonesOf(Mounted m) =>
-    m.Pack.ReplacesBones.Select(n => Find(m.Model, n)).OfType<Transform>().ToArray();
+  internal static Transform[] BonesOf(Mounted m) => Named(m, m.Pack.ReplacesBones);
+
+  static Transform[] Named(Mounted m, string[] names)
+  {
+    var crew = CrewOf(m.Pack);
+    return names.Select(n => Find(m.Model, crew + n)).OfType<Transform>().ToArray();
+  }
+
+  /// <summary>The piece hides by bones ("replaces_bones"), or whole parts on this unit type (GameParts.PartsOn).</summary>
+  static bool HidesBones(Pack pack) => pack.Replaces == "" && (pack.ReplacesBones.Length > 0 || GameParts.PartsOn(pack.Id, Picks.Archetype()) != "");
+
+  static string HideBonesOf(Mounted m) => m.Pack.ReplacesShare >= Hide.Full
+    ? Hide.ApplyBones(m.Model, BonesOf(m), m.Pack.Id)
+    : Hide.ApplyBones(m.Model, BonesOf(m), m.Pack.Id, m.Pack.ReplacesShare, Named(m, m.Pack.ReplacesExcept), Hide.PartsOf(GameParts.PartsOn(m.Pack.Id, Picks.Archetype())));
 
   /// <summary>Skin "match" with "span": the unit's distance between the span's joints at rest against the source's
   /// (the shoulders: 0.64 m on a Chaplain, 0.73 m on a Terminator), within 0.7 to 1.6; 1 when unknown.</summary>
@@ -953,6 +972,11 @@ internal static class Mounts
   /// </summary>
   static string CrewOf(Pack pack)
   {
+    // Dec 26: a piece of GameParts' names its unit types' crew itself (the Squighog Boy).
+    if (GameParts.CrewOn(pack.Id, Picks.Archetype()) is { Length: > 0 } own)
+    {
+      return own;
+    }
     var names = Scene?._archetype?.BodyPartMapping;
     if (pack.Replaces == "" || names == null)
     {
@@ -1282,6 +1306,30 @@ internal static class Mounts
     }
   }
 
+  /// <summary>The unit's body: its first skin drawn with the game's unit shader. On the Gunwagon the first skin is the
+  /// treads (Dec 26: Buzzsnap's pieces copied their scrolling shader and stayed plain grey); the first skin when none is.</summary>
+  internal static SkinnedMeshRenderer? BodyOf(Transform? model)
+  {
+    if (model == null || model.WasCollected)
+    {
+      return null;
+    }
+    SkinnedMeshRenderer? first = null;
+    foreach (var r in model.GetComponentsInChildren<SkinnedMeshRenderer>())
+    {
+      if (r.name.StartsWith("Armoury_"))
+      {
+        continue;
+      }
+      first ??= r;
+      if (r.sharedMaterial is { } mat && mat.shader is { } sh && sh.name == "DoW/Models")
+      {
+        return r;
+      }
+    }
+    return first;
+  }
+
   /// <summary>The piece's object with its meshes and a copy of the body's material, not yet placed.</summary>
   static Mounted Create(Pack pack, Transform model, Transform bone, string mountName, string paintAs, string[] names)
   {
@@ -1323,7 +1371,7 @@ internal static class Mounts
       m.Go.AddComponent<MeshFilter>().sharedMesh = m.RenderMesh;
       m.Renderer = m.Go.AddComponent<MeshRenderer>();
     }
-    var body = model.GetComponentInChildren<SkinnedMeshRenderer>();
+    var body = BodyOf(model);
     LightLike(m.Renderer, body);
     // The body's own material, copied, with the piece's base textures: the game's shader draws it like the unit.
     m.Look = body != null && body.sharedMaterial != null ? new Material(body.sharedMaterial) : new Material(Shader.Find("HDRP/Lit"));
@@ -1946,7 +1994,7 @@ internal static class Mounts
     }
     m.Owned.Clear();
     List.Remove(m);
-    if (m.Pack.Replaces != "" || m.Pack.Hides != null || m.Pack.ReplacesBones.Length > 0)
+    if (m.Pack.Replaces != "" || m.Pack.Hides != null || m.Pack.ReplacesBones.Length > 0 || Hide.Has(m.Pack.Id))
     {
       Hide.Clear(m.Pack.Id, m.Model != null && !m.Model.WasCollected ? m.Model : null);
     }
@@ -1995,11 +2043,11 @@ internal static class Mounts
     {
       return;
     }
-    foreach (var m in List.Where(x => x.Alive && (x.Pack.Replaces != "" || x.Pack.ReplacesBones.Length > 0) && x.Model == model).ToList())
+    foreach (var m in List.Where(x => x.Alive && (x.Pack.Replaces != "" || HidesBones(x.Pack)) && x.Model == model).ToList())
     {
       if (m.Pack.Replaces == "")
       {
-        Plugin.Logger.LogInfo($"Armoury: {m.Pack.Id} hid again once the unit's paint data was ready: {Hide.ApplyBones(model, BonesOf(m), m.Pack.Id)}");
+        Plugin.Logger.LogInfo($"Armoury: {m.Pack.Id} hid again once the unit's paint data was ready: {HideBonesOf(m)}");
         continue;
       }
       if (m.Pack.Skin != null)

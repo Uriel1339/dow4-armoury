@@ -39,7 +39,7 @@ namespace DoW4.Armoury;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.armoury";
-  public const string Version = "0.4.7";
+  public const string Version = "0.4.8";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -630,7 +630,7 @@ internal static class Bridge
       {
         // lookfix on|off: Dec 24's piece lighting (Mounts.LightLike) and wear map matching (WearMatch), or the look before
         Mounts.LookFix = a.Length < 2 || a[1] != "off";
-        var body = Mounts.Model?.GetComponentInChildren<SkinnedMeshRenderer>();
+        var body = Mounts.BodyOf(Mounts.Model);
         foreach (var m in Mounts.List.Where(m => m.Alive))
         {
           Mounts.LightLike(m.Renderer, body);
@@ -880,7 +880,7 @@ internal static class Bridge
   {
     var o = new List<string>();
     var model = Mounts.Model ?? throw new InvalidOperationException("no model");
-    var body = model.GetComponentInChildren<SkinnedMeshRenderer>();
+    var body = Mounts.BodyOf(model);
     var names = new Dictionary<int, string>();
     if (body?.sharedMaterial is { } bm)
     {
@@ -1244,7 +1244,7 @@ internal static class LookCheck
     return o;
   }
 
-  static Renderer Body() => Mounts.Model?.GetComponentInChildren<SkinnedMeshRenderer>() ?? throw new InvalidOperationException("no Painter model on show");
+  static Renderer Body() => Mounts.BodyOf(Mounts.Model) ?? throw new InvalidOperationException("no Painter model on show");
 
   internal static string Props() =>
     "body " + Describe(Body()) + "\n" + string.Join("\n", Mounts.List.Where(m => m.Alive).Select(m => "piece " + Describe(m.Renderer)));

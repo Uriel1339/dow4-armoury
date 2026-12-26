@@ -143,6 +143,7 @@ internal static class Panel
       _selected = _selected != "" ? _selected : FirstPicked();
       _dirty = true;
     }
+    PutWaiting();
     Picks.SaveNumbers();
     if (StudioHidden())
     {
@@ -495,6 +496,16 @@ internal static class Panel
         {
           Wrap(_body, GameParts.Note(), Muted);
         }
+        else if (group.Key == GameParts.OrkGroup)
+        {
+          GameParts.WantPieces();
+          Wrap(_body, GameParts.OrkNote(), Muted);
+        }
+        else if (group.Key == "DoW4 Helmets" && groups.ContainsKey("DoW4 Heads"))
+        {
+          // Dec 26 (Andreas looked for the Eradicator Sergeant here): the bare-headed variants are heads.
+          Wrap(_body, "The sergeants without a helmet (Eradicator, Eliminator, Infiltrator) and the captains' heads are under DoW4 Heads.", Muted);
+        }
       }
     }
     if (Picks.LastSwap != "")
@@ -740,7 +751,7 @@ internal static class Panel
         var id = list[j];
         var on = Picks.OnShow.ContainsKey(id);
         var (img, label) = Btn(row, ShortName(SafeName(id)) + (id == _selected && on ? " (picked)" : ""), () => Toggle(id), 0, true, "Piece " + id);
-        // a hero pauldron not read yet: greyed (GameParts.Note says which hero to show)
+        // a hero pauldron not read yet: greyed (GameParts.Note says which hero to show); Buzzsnap's pieces while they load
         label.color = on ? Gold : GameParts.Owns(id) && !GameParts.Captured(id) ? Muted : TextColor;
         if (on)
         {
@@ -880,11 +891,40 @@ internal static class Panel
     Fill();
   }
 
+  /// <summary>The piece of Buzzsnap's clicked before his model was loaded, and the unit it was clicked for.</summary>
+  static string _waiting = "", _waitingOn = "";
+
+  /// <summary>The clicked piece goes on once it is read (the same unit still on show), or the wait ends.</summary>
+  static void PutWaiting()
+  {
+    if (_waiting == "" || GameParts.PiecesLoading)
+    {
+      return;
+    }
+    var id = _waiting;
+    _waiting = "";
+    if (Picks.Archetype() == _waitingOn && !Picks.OnShow.ContainsKey(id) && GameParts.Captured(id))
+    {
+      Toggle(id);
+    }
+    _dirty = true;
+  }
+
   static void Toggle(string id, bool remove = false)
   {
     // the note of what the last piece took off stays until the next click
     Picks.LastSwap = "";
     _problem = "";
+    _waiting = "";
+    if (GameParts.IsPiece(id) && !Picks.OnShow.ContainsKey(id) && !GameParts.Ready(id))
+    {
+      // Buzzsnap's pieces are on their way: this one goes on when they are here (Tick)
+      GameParts.WantPieces(true);
+      _waiting = id;
+      _waitingOn = Picks.Archetype();
+      Fill();
+      return;
+    }
     if (GameParts.Owns(id) && !GameParts.Captured(id) && !Picks.OnShow.ContainsKey(id))
     {
       // not read yet: the group's note says which hero to show
@@ -1091,6 +1131,10 @@ internal static class Panel
   static string Heading(string group) => Release.First.Length == 0 || Release.First.Contains(group)
     ? Experimental.Contains(group) ? group + " (Experimental)" : group
     : group + " (dev)";
+
+  /// <summary>The group is in this build's lists: a built-in dev group (GameParts.OrkGroup) isn't offered in a public
+  /// build, which has no release.local.json.</summary>
+  internal static bool Knows(string group) => Release.First.Contains(group) || Release.Dev.Contains(group);
 
   /// <summary>0.4.5 (Dec 23, Andreas: "maybe add for public mod version (Experimental) or something like that so ppl can
   /// have them but showing they don't work 100%"): release.json "experimental", public groups whose heading says so.</summary>

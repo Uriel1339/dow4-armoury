@@ -110,14 +110,15 @@ internal static partial class GameParts
   static Recipe? RecipeOf(string id) => Recipes.FirstOrDefault(r => r.Id == id);
 
   /// <summary>A piece of this file's (a hero pauldron or the hood toggle): Picks asks here, not the parts folder.</summary>
-  internal static bool Owns(string id) => ToggleOf(id) != null || RecipeOf(id) != null || VariantOf(id) != null;
+  internal static bool Owns(string id) => ToggleOf(id) != null || RecipeOf(id) != null || VariantOf(id) != null || PieceOf(id) != null;
 
   /// <summary>A toggle (the hood, the wing ...): its own row in the panel, never in a group.</summary>
   internal static bool IsToggle(string id) => ToggleOf(id) != null;
 
   /// <summary>The hero pauldrons the panel lists on this unit type.</summary>
   internal static IEnumerable<string> Listed(string archetype) =>
-    Recipes.Where(r => Allowed(r.Id, archetype)).Select(r => r.Id).Concat(Variants.Where(v => Allowed(v.Of, archetype)).Select(v => v.Id));
+    Recipes.Where(r => Allowed(r.Id, archetype)).Select(r => r.Id).Concat(Variants.Where(v => Allowed(v.Of, archetype)).Select(v => v.Id))
+      .Concat(Pieces.Where(p => Allowed(p.Id, archetype)).Select(p => p.Id));
 
   internal static bool Allowed(string id, string archetype)
   {
@@ -130,14 +131,19 @@ internal static partial class GameParts
     {
       return Allowed(v.Of, archetype);
     }
+    if (PieceOf(id) != null)
+    {
+      return Panel.Knows(OrkGroup) && (a == "" || OnUnit(id, archetype) != null);
+    }
     return RecipeOf(id) != null && (a == "" || Targets.Any(u => Is(a, u)));
   }
 
   internal static (string Name, string Group) Meta(string id) =>
-    ToggleOf(id) is { } t ? (t.Name, t.Label) : RecipeOf(id) is { } r ? (r.Name, Group) : VariantOf(id) is { } v ? (v.Name, Group) : (id, "Other");
+    ToggleOf(id) is { } t ? (t.Name, t.Label) : RecipeOf(id) is { } r ? (r.Name, Group) : VariantOf(id) is { } v ? (v.Name, Group) : PieceOf(id) is { } p ? (p.Name, OrkGroup) : (id, "Other");
 
   /// <summary>Read from the hero already (this session or kept on disk): the panel shows the rest greyed.</summary>
-  internal static bool Captured(string id) => IsToggle(id) || Packs.ContainsKey(id) || (VariantOf(id) is { } v ? Captured(v.Of) : File.Exists(FileOf(id)));
+  internal static bool Captured(string id) => IsToggle(id) || Packs.ContainsKey(id)
+    || (VariantOf(id) is { } v ? Captured(v.Of) : File.Exists(FileOf(id)) && !(IsPiece(id) && Unread.Contains(id)));
 
   /// <summary>Both hero pauldrons on one side: one at a time there.</summary>
   internal static bool SameSlot(string a, string b) => SourceOf(a) is { } x && SourceOf(b) is { } y && x.Side == y.Side;
@@ -167,13 +173,41 @@ internal static partial class GameParts
         return false;
       }
     }
+    if (PieceOf(id) is { } piece)
+    {
+      if (Unread.Contains(id) || !File.Exists(FileOf(id)))
+      {
+        WantPieces();
+        return false;
+      }
+      try
+      {
+        var kept = Load(id, true);
+        Packs[id] = PackOf(piece, kept);
+        Stamps[id] = kept.Stamp;
+        if (!kept.Stamp.StartsWith($"{Format};{Application.version};", StringComparison.Ordinal))
+        {
+          // Read from another version of the game: used now, read again meanwhile.
+          _old.Add(id);
+          WantPieces();
+        }
+        return true;
+      }
+      catch (Exception e)
+      {
+        Unread.Add(id);
+        Plugin.Logger.LogInfo($"Armoury: {id}: kept copy not read ({e.Message}); his model is loaded to read it again");
+        WantPieces();
+        return false;
+      }
+    }
     if (RecipeOf(id) is not { } r || Unread.Contains(id) || !File.Exists(FileOf(id)))
     {
       return false;
     }
     try
     {
-      var t = Load(r);
+      var t = Load(id);
       Packs[id] = PackOf(r, t);
       Takens[id] = t;
       Stamps[id] = t.Stamp;
@@ -195,7 +229,11 @@ internal static partial class GameParts
     }
     if (Ready(id))
     {
-      return Packs[id];
+      return IsPiece(id) ? ForUnit(Packs[id], Picks.Archetype()) : Packs[id];
+    }
+    if (PieceOf(id) is { } piece)
+    {
+      throw new InvalidOperationException($"{piece.Name}: still loading (it is read from Buzzsnap's model)");
     }
     var r = SourceOf(id) ?? throw new InvalidOperationException("no game part " + id);
     throw new InvalidOperationException($"{r.Name}: show the {r.Hero.Name} in the Painter once (his pauldrons are read from his model)");
@@ -222,6 +260,7 @@ internal static partial class GameParts
   /// read (at most three tries a model).</summary>
   internal static void Tick()
   {
+    LoadTick();
     if (Time.unscaledTime < _next)
     {
       return;
@@ -242,14 +281,15 @@ internal static partial class GameParts
     var arch = Arch(Picks.Archetype());
     Mk7Hood(model, arch);
     var hero = Heroes.FirstOrDefault(h => Is(arch, h.Archetype));
-    if (hero == null || _done || _tries >= 3 || Time.unscaledTime - _seenAt < 2f)
+    var orks = hero == null && Is(arch, Buzzsnap) && Panel.Knows(OrkGroup);
+    if (hero == null && !orks || _done || _tries >= 3 || Time.unscaledTime - _seenAt < 2f)
     {
       return;
     }
     _tries++;
     try
     {
-      var note = Read(model, hero, false);
+      var note = hero != null ? Read(model, hero, false) : ReadPieces(model, false);
       _done = true;
       if (note != "")
       {
@@ -258,7 +298,7 @@ internal static partial class GameParts
     }
     catch (Exception e)
     {
-      Plugin.Logger.LogInfo($"Armoury: the {hero.Name}'s pauldrons not read yet ({_tries} of 3): {e.Message}");
+      Plugin.Logger.LogInfo($"Armoury: {(hero != null ? $"the {hero.Name}'s pauldrons" : "Buzzsnap's pieces")} not read yet ({_tries} of 3): {e.Message}");
     }
   }
 
@@ -304,14 +344,19 @@ internal static partial class GameParts
   {
     var model = Mounts.Model ?? throw new InvalidOperationException("no Painter model on show");
     var arch = Arch(Picks.Archetype());
-    var hero = Heroes.FirstOrDefault(h => Is(arch, h.Archetype)) ?? throw new InvalidOperationException(arch + " is none of " + string.Join(", ", Heroes.Select(h => h.Archetype)));
+    if (Is(arch, Buzzsnap))
+    {
+      return ReadPieces(model, true);
+    }
+    var hero = Heroes.FirstOrDefault(h => Is(arch, h.Archetype)) ?? throw new InvalidOperationException(arch + " is none of " + string.Join(", ", Heroes.Select(h => h.Archetype)) + ", " + Buzzsnap);
     return Read(model, hero, true);
   }
 
   /// <summary>Dev bridge "heropauldrons": each piece's state.</summary>
   internal static string Describe() => string.Join("\n", Recipes.Select(r =>
     $"{r.Id}: {(Packs.TryGetValue(r.Id, out var p) ? $"read ({p.Lod0.Tri.Length / 3} triangles, map {p.Size})" : File.Exists(FileOf(r.Id)) ? "kept on disk" : "not read")}")
-    .Concat(Variants.Select(v => $"{v.Id}: {(Packs.TryGetValue(v.Id, out var p) ? $"made ({p.Lod0.Tri.Length / 3} triangles)" : "not made yet")}")))
+    .Concat(Variants.Select(v => $"{v.Id}: {(Packs.TryGetValue(v.Id, out var p) ? $"made ({p.Lod0.Tri.Length / 3} triangles)" : "not made yet")}"))
+    .Concat(Pieces.Select(p => $"{p.Id}: {(Packs.TryGetValue(p.Id, out var k) ? $"read ({k.Lod0.Tri.Length / 3} triangles, map {k.Size})" : File.Exists(FileOf(p.Id)) ? "kept on disk" : "not read")}")))
     + $"\ncache {Dir}";
 
   /// <summary>Reads both pauldrons of the hero on show, unless read from this same model before ("" then).</summary>
@@ -439,6 +484,10 @@ internal static partial class GameParts
     public float Span;
     /// <summary>Per vertex: its share on the unit's upper arm (what hangs from a joint under the pauldron); empty none.</summary>
     public float[] Hang = Array.Empty<float>();
+    /// <summary>A piece on several joints (GameParts.Orks.cs): their names and bindposes; the mesh has its own weights.
+    /// Empty for a pauldron.</summary>
+    public string[] Joints = Array.Empty<string>();
+    public Matrix4x4[] Binds = Array.Empty<Matrix4x4>();
   }
 
   /// <summary>One skin's share of a read.</summary>
@@ -453,6 +502,10 @@ internal static partial class GameParts
     public Vector2[] Uv = Array.Empty<Vector2>();
     public List<int> Tri = new();
     public Matrix4x4 ToMesh;
+    /// <summary>Per vertex instead of ToMesh, for a piece on several joints, with its joints and weights (four each).</summary>
+    public Func<int, Matrix4x4>? Rest;
+    public int[] Joint = Array.Empty<int>();
+    public float[] Weight = Array.Empty<float>();
     public int W, H;
     /// <summary>Its patches of the source texture (texels, padded) and each used vertex's patch.</summary>
     public List<Box> Rects = new();
@@ -540,7 +593,6 @@ internal static partial class GameParts
     // Dec 20 (Andreas: "the charm still goes through the arm"): what hangs from a joint under the pauldron (the Company
     // Master's shoulder charm, 514 of his right pauldron's 1,967 vertices) rides the unit's upper arm as well, a quarter
     // where it hangs from up to all of it at its far end, so the arm swings it along instead of through it.
-    var hanging = 0;
     foreach (var f in froms)
     {
       f.Hang = new float[f.V.Length];
@@ -565,6 +617,18 @@ internal static partial class GameParts
         }
       }
     }
+    var (taken, note) = Finish(froms, names, stamp);
+    taken.Bind = bind;
+    taken.Anchor = rest * bind;
+    taken.Span = span;
+    Weigh(taken);
+    return (taken, note);
+  }
+
+  /// <summary>The rest of a read: the chosen triangles' patches packed into one map, and the mesh.</summary>
+  static (Taken T, string Note) Finish(List<From> froms, string[] names, string stamp)
+  {
+    var hanging = 0;
     foreach (var f in froms)
     {
       Patches(f);
@@ -689,10 +753,12 @@ internal static partial class GameParts
     var uvs = new List<float>();
     var tris = new List<int>();
     var hang = new List<float>();
+    var joints = new List<int>();
+    var weights = new List<float>();
     for (var fi = 0; fi < froms.Count; fi++)
     {
       var f = froms[fi];
-      var flip = f.ToMesh.determinant < 0;
+      var flip = (f.Rest != null ? f.Rest(f.Tri[0]) : f.ToMesh).determinant < 0;
       var map = new Dictionary<int, int>();
       int Vert(int v)
       {
@@ -702,10 +768,16 @@ internal static partial class GameParts
         }
         o = pos.Count / 3;
         map[v] = o;
-        var p = f.ToMesh.MultiplyPoint3x4(f.V[v]);
-        var nn = f.ToMesh.MultiplyVector(f.N[v]).normalized;
+        var to = f.Rest != null ? f.Rest(v) : f.ToMesh;
+        for (var c = 0; c < 4 && f.Joint.Length > 0; c++)
+        {
+          joints.Add(f.Joint[v * 4 + c]);
+          weights.Add(f.Weight[v * 4 + c]);
+        }
+        var p = to.MultiplyPoint3x4(f.V[v]);
+        var nn = to.MultiplyVector(f.N[v]).normalized;
         var t4 = f.T[v];
-        var tt = f.ToMesh.MultiplyVector(new Vector3(t4.x, t4.y, t4.z)).normalized;
+        var tt = to.MultiplyVector(new Vector3(t4.x, t4.y, t4.z)).normalized;
         pos.AddRange(new[] { p.x, p.y, p.z });
         hang.Add(f.Hang[v]);
         if (f.Hang[v] > 0f)
@@ -728,17 +800,16 @@ internal static partial class GameParts
         tris.AddRange(flip ? new[] { a, c, b } : new[] { a, b, c });
       }
     }
-    var verts = pos.Count / 3;
     var mesh = new GlbMesh
     {
       Pos = pos.ToArray(), Normal = nor.ToArray(), Tangent = tan.ToArray(), Uv = uvs.ToArray(), Tri = tris.ToArray(),
+      Joints = joints.ToArray(), Weights = weights.ToArray(),
     };
     var taken = new Taken
     {
       Stamp = stamp, Size = size, Materials = materials, Mat = mat, Base = bc, Mask = mk, Fx = fx, Nxy = nxy, Mesh = mesh,
-      Bind = bind, Anchor = rest * bind, Span = span, Hang = hanging > 0 ? hang.ToArray() : Array.Empty<float>(),
+      Hang = hanging > 0 ? hang.ToArray() : Array.Empty<float>(),
     };
-    Weigh(taken);
     return (taken, $"{tris.Count / 3} triangles from {froms.Count} skin(s), {items.Count} patches on a {size} map"
       + (scale < 1f ? FormattableString.Invariant($" at {scale:0.00} of their size") : "") + $", materials [{string.Join(", ", materials)}]"
       + (hanging > 0 ? $", {hanging} hanging vertices ride the arm too" : ""));
@@ -1077,6 +1148,18 @@ internal static partial class GameParts
       Floats(w, Row(t.Anchor));
       w.Write(t.Span);
       Floats(w, t.Hang);
+      if (t.Joints.Length > 0)
+      {
+        w.Write(t.Joints.Length);
+        for (var i = 0; i < t.Joints.Length; i++)
+        {
+          w.Write(t.Joints[i]);
+          Floats(w, Row(t.Binds[i]));
+        }
+        w.Write(t.Mesh.Joints.Length);
+        w.Write(MemoryMarshal.AsBytes(t.Mesh.Joints.AsSpan()));
+        Floats(w, t.Mesh.Weights);
+      }
     }
     File.Move(temp, path, true);
   }
@@ -1127,14 +1210,15 @@ internal static partial class GameParts
     }
   }
 
-  static Taken Load(Recipe recipe)
+  /// <summary>joints: a piece on several joints, whose names, bindposes and weights follow (Save).</summary>
+  static Taken Load(string id, bool joints = false)
   {
-    using var file = File.OpenRead(FileOf(recipe.Id));
+    using var file = File.OpenRead(FileOf(id));
     using var gz = new GZipStream(file, CompressionMode.Decompress);
     using var r = new BinaryReader(gz);
     var t = new Taken { Stamp = r.ReadString() };
     var format = t.Stamp.StartsWith(Format + ";", StringComparison.Ordinal) ? Format : t.Stamp.StartsWith("1;", StringComparison.Ordinal) ? 1 : 0;
-    if (format == 0 || r.ReadString() != recipe.Id)
+    if (format == 0 || r.ReadString() != id)
     {
       throw new InvalidDataException("another format or piece");
     }
@@ -1158,7 +1242,20 @@ internal static partial class GameParts
     t.Span = r.ReadSingle();
     // A copy of format 1 has no hanging shares: read again when the hero is shown (the stamp changed with the format).
     t.Hang = format >= 2 ? Floats() : Array.Empty<float>();
-    Weigh(t);
+    if (!joints)
+    {
+      Weigh(t);
+      return t;
+    }
+    t.Joints = new string[r.ReadInt32()];
+    t.Binds = new Matrix4x4[t.Joints.Length];
+    for (var i = 0; i < t.Joints.Length; i++)
+    {
+      t.Joints[i] = r.ReadString();
+      t.Binds[i] = Matrix(Floats());
+    }
+    t.Mesh.Joints = MemoryMarshal.Cast<byte, int>(r.ReadBytes(r.ReadInt32() * 4)).ToArray();
+    t.Mesh.Weights = Floats();
     return t;
   }
 }

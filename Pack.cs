@@ -62,6 +62,9 @@ internal sealed class SkinSpec
   /// <summary>A joint whose share of the piece sits at rest where this other joint's share sits (Dec 20: the upper arm
   /// that what hangs from a hero pauldron rides as well). Where place_on isn't used the share rides the other joint.</summary>
   public Dictionary<string, string> PlaceLike = new();
+  /// <summary>Per joint, or empty (Dec 26, Buzzsnap's fingers): how its share is bent first, in the mesh's axes, where the
+  /// joint rides its fallback.</summary>
+  public Matrix4x4[] Curl = Array.Empty<Matrix4x4>();
   /// <summary>A built-in turn (degrees, the model's axes, round the piece's middle) on every unit but LeanOff's (Dec 22:
   /// the Phobos Captain's left pad flared up beside the helmet on an Intercessor; leaned 30 degrees it sits flat). Zero:
   /// none.</summary>
@@ -129,6 +132,10 @@ internal sealed class Pack
   /// the triangles that follow those bones (and the bones under them) alone. A pad, its emblem and its seals ride the
   /// pauldron bone; its part mask is no help there (the Terminator Captain's knee shares texture with a shoulder).</summary>
   public string[] ReplacesBones = Array.Empty<string>();
+  /// <summary>With ReplacesBones (Dec 26, Buzzsnap's head and arm): the share of the bones from which a triangle counts,
+  /// and bones under them that don't (a weapon in the hand).</summary>
+  public float ReplacesShare = Hide.Full;
+  public string[] ReplacesExcept = Array.Empty<string>();
   /// <summary>The panel's group (part.json "group"; else from the id: Panel.GroupOf).</summary>
   public string Group = "";
   /// <summary>What of the unit the piece hides under it (part.json "hides"); null nothing (Hide.Footprint).</summary>
@@ -139,6 +146,13 @@ internal sealed class Pack
   /// <summary>LOD0's bounds in the piece's own space (metres; set by Finish).</summary>
   public Bounds Bounds;
   public string Folder = "";
+  /// <summary>The pack this one is, turned half round for the other shoulder (part.json "turn_of", a folder beside it;
+  /// Dec 26, Andreas: the Deathwatch pads on both sides. Turned and not mirrored: their lettering would read backwards).
+  /// Mesh and maps are that pack's own files, the mesh turned as it is read; this folder holds a part.json alone. ""
+  /// none. Rigid pieces only.</summary>
+  public string TurnOf = "";
+  /// <summary>Where the mesh and maps are: Folder, or the turned pack's.</summary>
+  internal string Files = "";
   public int Size;
   public GlbMesh Lod0 = null!;
   /// <summary>Per texel (Unity order: row 0 at the bottom): 1 + the material's place in Materials, 0 outside the UV
@@ -182,11 +196,39 @@ internal sealed class Pack
 
   internal static string Root => Path.Combine(Path.GetDirectoryName(typeof(Plugin).Assembly.Location)!, "parts");
 
+  /// <summary>The pack a part.json turns ("" none); a plain folder name only.</summary>
+  static string TurnIn(JsonElement root)
+  {
+    var id = root.TryGetProperty("turn_of", out var to) && to.ValueKind == JsonValueKind.String ? to.GetString() ?? "" : "";
+    return id == "" || id == Path.GetFileName(id) && id != "." && id != ".." ? id : throw new InvalidDataException("turn_of must be a pack's folder name");
+  }
+
+  /// <summary>A turned piece whose source pack isn't installed (the SM2 pauldrons are an optional download): not listed.</summary>
+  internal static bool Orphan(string folder)
+  {
+    if (File.Exists(Path.Combine(folder, "LOD0.glb")))
+    {
+      return false;
+    }
+    try
+    {
+      using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "part.json")));
+      var of = TurnIn(doc.RootElement);
+      return of != "" && !File.Exists(Path.Combine(Path.GetDirectoryName(folder)!, of, "LOD0.glb"));
+    }
+    catch (Exception)
+    {
+      // Load says what is wrong with it.
+      return false;
+    }
+  }
+
   /// <summary>Reads a piece and makes its fixed maps. offMain (Picks.Ready, a worker thread): no Unity calls, Finish
   /// follows on the main thread; a picture PngReader can't read throws MainThreadOnly.</summary>
   internal static Pack Load(string folder, bool offMain = false)
   {
-    var p = new Pack { Folder = folder };
+    var p = new Pack { Folder = folder, Files = folder };
+    var shift = new float[3];
     using (var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "part.json"))))
     {
       var r = doc.RootElement;
@@ -236,6 +278,19 @@ internal sealed class Pack
       {
         p.Skin = ReadSkin(sk);
       }
+      p.TurnOf = TurnIn(r);
+      if (p.TurnOf != "")
+      {
+        if (p.Skin != null)
+        {
+          throw new InvalidDataException($"{p.Id}: turn_of is for rigid pieces");
+        }
+        if (r.TryGetProperty("shift_m", out var sm) && sm.ValueKind == JsonValueKind.Array && sm.GetArrayLength() == 3)
+        {
+          shift = sm.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number ? x.GetSingle() : 0f).ToArray();
+        }
+        p.Files = folder = Path.Combine(Path.GetDirectoryName(folder)!, p.TurnOf);
+      }
       p.TwoSided = r.TryGetProperty("two_sided", out var ts) && ts.ValueKind == JsonValueKind.True;
       p.Cutout = r.TryGetProperty("cutout", out var co) && co.ValueKind == JsonValueKind.Number ? Math.Clamp(co.GetSingle(), 0f, 1f) : 0f;
       if (r.TryGetProperty("hides", out var hd) && hd.ValueKind == JsonValueKind.Object)
@@ -246,7 +301,6 @@ internal sealed class Pack
       }
     }
     p.Lod0 = GlbMesh.Read(Path.Combine(folder, "LOD0.glb"));
-    p.Measure();
     if (!Cache.TryRead(p))
     {
       var problems = new List<string>();
@@ -286,6 +340,12 @@ internal sealed class Pack
       p.Problems = string.Join("; ", problems);
       Cache.Write(p);
     }
+    if (p.TurnOf != "")
+    {
+      // After the maps: the cache is the source pack's own, and of its rasterised normals only the height is used.
+      p.Lod0.TurnRound(shift[0], shift[1], shift[2]);
+    }
+    p.Measure();
     p.PrepareMaterials();
     p.PrepareSurface();
     return offMain ? p : p.Finish();
@@ -347,6 +407,15 @@ internal sealed class Pack
     p._normal = nm;
     p._nuv = nuv;
     return p.Finish();
+  }
+
+  /// <summary>The same piece (its maps shared) with another mesh and skin (GameParts.ForUnit).</summary>
+  internal Pack With(GlbMesh mesh, SkinSpec skin)
+  {
+    var p = (Pack)MemberwiseClone();
+    p.Lod0 = mesh;
+    p.Skin = skin;
+    return p;
   }
 
   /// <summary>The main thread's part of a load: what needs Unity's types.</summary>
@@ -1013,11 +1082,11 @@ internal static class Cache
 
   static string Dir => Path.Combine(BepInEx.Paths.CachePath, "DoW4Armoury");
 
-  static string FileOf(Pack p) => Path.Combine(Dir, string.Concat(p.Id.Split(Path.GetInvalidFileNameChars())) + ".bin");
+  static string FileOf(Pack p) => Path.Combine(Dir, string.Concat((p.TurnOf != "" ? p.TurnOf : p.Id).Split(Path.GetInvalidFileNameChars())) + ".bin");
 
   static string Stamp(Pack p) => Format + ";" + p.Size + ";" + string.Join(";", Files.Select(f =>
   {
-    var i = new FileInfo(Path.Combine(p.Folder, f));
+    var i = new FileInfo(Path.Combine(p.Files, f));
     return i.Exists ? $"{f}:{i.Length}:{i.LastWriteTimeUtc.Ticks}" : f + ":-";
   }));
 

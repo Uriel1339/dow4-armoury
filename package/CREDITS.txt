@@ -16,6 +16,8 @@ Company's own models. They belong to their owners and are included only so the p
   Silver). The Helmet crest is our own model; "no hood" holds no mesh (it only hides the hood).
 - DoW4 Pauldrons: included, with no files in this zip: the mod builds them from your own copy of
   Dawn of War IV while it runs.
+- DoW4 Ork Parts: Buzzsnap's, included the same way: no files in this zip, built from your own copy of
+  the game while it runs.
 - DoW4 Heads: meshes and maps taken from Dawn of War IV's unit models.
 - Arms: the Cadian Guardsman arms from Dawn of War IV's models.
 - Cockpit: the Sentinel dashboard and the Warsuit pilot from Dawn of War IV's models.

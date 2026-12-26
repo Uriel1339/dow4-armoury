@@ -2,35 +2,43 @@
 # the pieces), dist\DoW4-Armoury-code-<version>.zip for GitHub (the plugin DLL only: GitHub never gets pieces), their
 # SHA-256 (<zip>.sha256), dist\packs-<version>.txt (the packs in it, by group) and dist\release-notes.md for the GitHub
 # release and Nexus. 0.4.5: release.json "optional_files" groups go in optional zips of their own instead
-# (dist\DoW4-Armoury-<Name>-<version>.zip, an optional file on Nexus Mods), and the shipped part.json copies lose the
+# (dist\DoW4-Armoury-<Name>-<its version>.zip, an optional file on Nexus Mods), and the shipped part.json copies lose the
 # study packs' "LOCAL USE ONLY" notes.
 #
 # 0.4.3: no auto-updater (Nexus Mods allows no files that connect to the internet unless the mod needs them). Installs of
 # 0.4.2 still have one: it fetches the next GitHub release's code zip once through the notes' SHA-256 line, then the
 # plugin retires it (RetireUpdater.cs). Keep that line and the code zip. release.json "packs_version" names the release
 # whose pieces this one ships (plain data: the Nexus zip carries it as parts\packs-version.txt); change it to this
-# version whenever the shipped pieces change (checked against dist\DoW4-Armoury-<packs>.zip).
+# version whenever the main zip's pieces change (checked against dist\DoW4-Armoury-<packs>.zip). An optional file has a
+# version of its own (Dec 26, "optional_files" version): older than this release, it is the uploaded file and isn't
+# rebuilt, and its packs must still be the ones in dist\DoW4-Armoury-<Name>-<its version>.zip.
 #
 # Only the packs of release.json's "first_version" groups go in, sorted by the rule the plugin uses (part.json "group",
 # else Panel.GroupOf's id rule). release.json "hidden" packs (held back, 0.4.3; the panel hides them where they are
 # installed), "dev_only" groups and the "removed_dec22" packs (release.local.json, the developer's own file, not in the
 # public repo) never go in, and the release DLL doesn't embed release.local.json.
+# A pack with "turn_of" in its part.json (Dec 26: the SM2 Deathwatch pads for the right shoulder) is that part.json alone:
+# the plugin turns the named pack's own mesh. It ships in the main zip whatever its group, so the optional file stays as
+# uploaded, and it isn't part of the pack set (packs_version stays). The plugin lists it only where the named pack is.
 # The build needs the BepInEx interop assemblies of an installed game, so releases are built on a PC, not in CI.
 #
 #   .\package.ps1                     version from Armoury.csproj (Plugin.cs must say the same), packs from the game
 #   .\package.ps1 -Parts <folder>     packs from another folder (default: the game's BepInEx\plugins\DoW4.Armoury\parts)
 #   .\package.ps1 -Notes changes.md   put a changelog above the release notes
 #   .\package.ps1 -ListOnly           only list which packs would ship (no build, no zip)
+#   .\package.ps1 -Out <folder>       everything written there instead of dist (a trial run; dist is only read)
 param(
   [string]$Parts = "",
   [string]$GameDir = "C:\Program Files (x86)\Steam\steamapps\common\DawnOfWar4\DawnOfWar4",
   [string]$Notes = "",
+  [string]$Out = "",
   [switch]$ListOnly
 )
 $ErrorActionPreference = "Stop"
 $root = $PSScriptRoot
 $proj = Join-Path $root "Armoury.csproj"
-$dist = Join-Path $root "dist"
+$released = Join-Path $root "dist"
+$dist = if ($Out -ne "") { [IO.Path]::GetFullPath([IO.Path]::Combine((Get-Location).Path, $Out)) } else { $released }
 if ($Parts -eq "") { $Parts = Join-Path $GameDir "BepInEx\plugins\DoW4.Armoury\parts" }
 if (-not (Test-Path $Parts)) { throw "no packs folder at $Parts (pass -Parts)" }
 
@@ -59,19 +67,24 @@ if ($first.Count -eq 0) { throw "release.json lists no first_version groups" }
 # BepInEx/plugins/DoW4.Armoury/parts layout, plus its own parts/packs-version-<name>.txt: no DLL, no README, no
 # parts/packs-version.txt, so it extracts on top of the main zip and overwrites nothing of it.
 $optional = [ordered]@{}
+$optVersion = @{}
 if ($release.optional_files) {
   foreach ($o in $release.optional_files.PSObject.Properties) {
     $z = [string]$o.Value.zip
     if ($z -notmatch '^DoW4-Armoury-[A-Za-z0-9][A-Za-z0-9-]*$' -or $z -match '^DoW4-Armoury-code') { throw "release.json optional_files: $($o.Name) needs a zip name like DoW4-Armoury-<Name> (not -code)" }
     if ($first -notcontains $o.Name) { throw "release.json optional_files: $($o.Name) is not a first_version group" }
     if (@($optional.Values) -contains $z) { throw "release.json optional_files: two groups share the zip $z" }
+    $v = [string]$o.Value.version
+    if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "release.json optional_files: $($o.Name) needs a version (x.y.z)" }
+    if ([version]$v -gt [version]$version) { throw "release.json optional_files: $($o.Name) $v is newer than $version" }
     $optional[$o.Name] = $z
+    $optVersion[$o.Name] = $v
   }
 }
 # The optional zip's name for a group ("" when the group ships in the main zip).
-# 0.4.7: it carries the pack set's version: with no piece changed, the optional file of that release stays the current one.
+# It carries the file's own version (Dec 26): with no pad changed, the uploaded file stays the current one.
 $packsVersion = [string]$release.packs_version
-function Get-OptionalZip([string]$group) { if ($optional.Contains($group)) { "$($optional[$group])-$packsVersion.zip" } else { "" } }
+function Get-OptionalZip([string]$group) { if ($optional.Contains($group)) { "$($optional[$group])-$($optVersion[$group]).zip" } else { "" } }
 if ($packsVersion -notmatch '^\d+\.\d+\.\d+$') { throw "release.json has no packs_version (x.y.z)" }
 if ([version]$packsVersion -gt [version]$version) { throw "release.json packs_version $packsVersion is newer than $version" }
 $both = @($first | Where-Object { $devOnly -contains $_ })
@@ -111,25 +124,47 @@ foreach ($dir in Get-ChildItem $Parts -Directory | Sort-Object Name) {
   $files = @(Get-ChildItem $dir.FullName -File | Where-Object { $_.Name -match $packFile } | Sort-Object Name)
   $other = @(Get-ChildItem $dir.FullName | Where-Object { $_.Name -notmatch $packFile -and $_.Name -notmatch '^LOD[1-5]\.glb$' })
   if ($other.Count -gt 0) { Write-Warning "$id`: not shipped: $(($other | ForEach-Object Name) -join ', ')" }
-  if (-not ($files | Where-Object Name -eq "LOD0.glb")) { throw "$id has no LOD0.glb" }
-  $ship += [pscustomobject]@{ Id = $id; Group = $group; Dir = $dir.FullName; Files = $files; Bytes = ($files | Measure-Object Length -Sum).Sum }
+  $turnOf = [string]$json.turn_of
+  if ($turnOf -ne "" -and $files.Count -ne 1) { throw "$id turns ${turnOf}: it must hold a part.json alone" }
+  if ($turnOf -eq "" -and -not ($files | Where-Object Name -eq "LOD0.glb")) { throw "$id has no LOD0.glb" }
+  $ship += [pscustomobject]@{ Id = $id; Group = $group; Dir = $dir.FullName; Files = $files; Bytes = ($files | Measure-Object Length -Sum).Sum; TurnOf = $turnOf }
+}
+# Turned packs: the pack each one turns must ship too, with its mesh, in the same group (the same optional file).
+$turned = @($ship | Where-Object TurnOf)
+$turnedIds = @($turned | ForEach-Object Id)
+foreach ($p in $turned) {
+  if (-not ($ship | Where-Object { $_.Id -eq $p.TurnOf -and -not $_.TurnOf -and $_.Group -eq $p.Group })) { throw "$($p.Id) turns $($p.TurnOf), which doesn't ship in $($p.Group)" }
+}
+# A pack that goes in its group's optional file.
+function Test-Optional($p) { $optional.Contains($p.Group) -and -not $p.TurnOf }
+
+# Groups the plugin reads from the player's own game while it runs: no pack files, their pieces counted in its source
+# (a left and a right pauldron per hero; Buzzsnap's pieces).
+$builtIn = @{}
+$heroes = [regex]::Match((Get-Content (Join-Path $root "GameParts.cs") -Raw), '(?s)Hero\[\] Heroes =\s*\{(.*?)\};').Groups[1].Value
+$builtIn["DoW4 Pauldrons"] = 2 * [regex]::Matches($heroes, 'new\("').Count
+$builtIn["DoW4 Ork Parts"] = [regex]::Matches((Get-Content (Join-Path $root "GameParts.Orks.cs") -Raw), 'new\("buzzsnap-').Count
+foreach ($g in @($builtIn.Keys)) {
+  if ($builtIn[$g] -eq 0) { throw "no $g pieces found in the plugin's source" }
+  if ($ship | Where-Object Group -eq $g) { throw "$g is read from the player's game: no pack of that group may ship ($(($ship | Where-Object Group -eq $g)[0].Id))" }
 }
 
-# Per group, in the panel's order. DoW4 Pauldrons are read from the player's own game while it runs: no pack files.
+# Per group, in the panel's order.
 $lines = @()
 foreach ($g in $first) {
-  $p = @($ship | Where-Object Group -eq $g)
+  $p = @($ship | Where-Object { $_.Group -eq $g -and -not $_.TurnOf })
   $note = ""
-  if ($g -eq "DoW4 Pauldrons" -and $p.Count -eq 0) { $note = " (built in: read from the player's own game, no files)" }
+  if ($builtIn.ContainsKey($g)) { $note = " (built in: $($builtIn[$g]) pieces read from the player's own game, no files)" }
   if ($optional.Contains($g)) { $note = " (optional file $(Get-OptionalZip $g), not in the main zip)" }
   $lines += "{0}: {1} packs, {2:N1} MB{3}" -f $g, $p.Count, (($p | Measure-Object Bytes -Sum).Sum / 1MB), $note
   foreach ($x in $p) { $lines += "  $($x.Id)" }
+  foreach ($x in $turned | Where-Object Group -eq $g) { $lines += "  $($x.Id) (main zip: part.json alone, turns $($x.TurnOf))" }
 }
-$mainShip = @($ship | Where-Object { -not $optional.Contains($_.Group) })
+$mainShip = @($ship | Where-Object { -not (Test-Optional $_) })
 $total = ($mainShip | Measure-Object Bytes -Sum).Sum
 $summary = "main zip {0} packs, {1:N1} MB unpacked (pack set {3}); left out: {2}" -f $mainShip.Count, ($total / 1MB), ((($left.Keys | Sort-Object) | ForEach-Object { "$_ $($left[$_])" }) -join ", "), $packsVersion
 foreach ($g in $optional.Keys) {
-  $p = @($ship | Where-Object Group -eq $g)
+  $p = @($ship | Where-Object { $_.Group -eq $g -and -not $_.TurnOf })
   $summary += "; optional file {0}: {1} packs, {2:N1} MB unpacked" -f (Get-OptionalZip $g), $p.Count, (($p | Measure-Object Bytes -Sum).Sum / 1MB)
 }
 if ($ListOnly) {
@@ -157,38 +192,50 @@ function Get-ShippedBytes([IO.FileInfo]$file) {
   return $utf8.GetBytes($text)
 }
 
-# Pieces unchanged since packs_version: the same files as that release's zips (main and optional), when they are here
-# (a change without a new packs_version would leave parts\packs-version.txt wrong).
+# Pieces unchanged since their version: the same files as that release's zip, the main zip's against packs_version's, each
+# optional file's against its own (a change without a new version would leave parts\packs-version*.txt wrong). Turned
+# packs aren't compared: they are settings for the plugin, and come with every main zip.
+function Get-Differences([string]$path, $packs) {
+  $sha = [Security.Cryptography.SHA256]::Create()
+  $prev = @{}
+  $pz = [IO.Compression.ZipFile]::OpenRead($path)
+  try {
+    foreach ($e in $pz.Entries) {
+      if (-not $e.FullName.StartsWith("$base/parts/") -or $e.FullName.EndsWith("/") -or $e.FullName -match '/parts/packs-version(-[^/]+)?\.txt$') { continue }
+      if ($turnedIds -contains $e.FullName.Substring("$base/parts/".Length).Split("/")[0]) { continue }
+      $s = $e.Open()
+      try { $prev[$e.FullName.Substring("$base/parts/".Length)] = [BitConverter]::ToString($sha.ComputeHash($s)).Replace("-", "") } finally { $s.Dispose() }
+    }
+  }
+  finally {
+    $pz.Dispose()
+  }
+  $now = @{}
+  foreach ($p in $packs | Where-Object { -not $_.TurnOf }) { foreach ($f in $p.Files) { $now["$($p.Id)/$($f.Name)"] = [BitConverter]::ToString($sha.ComputeHash((Get-ShippedBytes $f))).Replace("-", "") } }
+  return @(@($prev.Keys) + @($now.Keys) | Sort-Object -Unique | Where-Object { $prev[$_] -ne $now[$_] })
+}
 if ($packsVersion -ne $version) {
-  $prevZip = Join-Path $dist "DoW4-Armoury-$packsVersion.zip"
+  $prevZip = Join-Path $released "DoW4-Armoury-$packsVersion.zip"
   if (-not (Test-Path $prevZip)) {
     Write-Warning "no $prevZip to check the pieces against: they must be the ones $packsVersion shipped (else set packs_version to $version)"
   }
   else {
-    $sha = [Security.Cryptography.SHA256]::Create()
-    $prev = @{}
-    $prevZips = @($prevZip) + @($optional.Values | ForEach-Object { Join-Path $dist "$_-$packsVersion.zip" } | Where-Object { Test-Path $_ })
-    foreach ($pzPath in $prevZips) {
-      $pz = [IO.Compression.ZipFile]::OpenRead($pzPath)
-      try {
-        foreach ($e in $pz.Entries) {
-          if (-not $e.FullName.StartsWith("$base/parts/") -or $e.FullName.EndsWith("/") -or $e.FullName -match '/parts/packs-version(-[^/]+)?\.txt$') { continue }
-          $s = $e.Open()
-          try { $prev[$e.FullName.Substring("$base/parts/".Length)] = [BitConverter]::ToString($sha.ComputeHash($s)).Replace("-", "") } finally { $s.Dispose() }
-        }
-      }
-      finally {
-        $pz.Dispose()
-      }
-    }
-    $now = @{}
-    foreach ($p in $ship) { foreach ($f in $p.Files) { $now["$($p.Id)/$($f.Name)"] = [BitConverter]::ToString($sha.ComputeHash((Get-ShippedBytes $f))).Replace("-", "") } }
-    $diff = @(@($prev.Keys) + @($now.Keys) | Sort-Object -Unique | Where-Object { $prev[$_] -ne $now[$_] })
+    $diff = @(Get-Differences $prevZip $mainShip)
     if ($diff.Count -gt 0) {
       throw "the pieces differ from ${packsVersion}'s zip ($($diff.Count) files, e.g. $($diff[0])): set packs_version in release.json to $version"
     }
-    Write-Host "pieces: the same $($now.Count) files as $packsVersion"
+    Write-Host "pieces: the same as $packsVersion"
   }
+}
+foreach ($g in $optional.Keys) {
+  if ($optVersion[$g] -eq $version) { continue }
+  $kept = Join-Path $released (Get-OptionalZip $g)
+  if (-not (Test-Path $kept)) { throw "no ${kept}: put the uploaded file there, or set $g's version in release.json to $version to build a new one" }
+  $diff = @(Get-Differences $kept @($ship | Where-Object Group -eq $g))
+  if ($diff.Count -gt 0) {
+    throw "$g differs from $(Get-OptionalZip $g) ($($diff.Count) files, e.g. $($diff[0])): set its version in release.json's optional_files to $version"
+  }
+  Write-Host "${g}: the same as $(Get-OptionalZip $g), which stays the current file"
 }
 
 $build = Join-Path $dist "build"
@@ -223,17 +270,20 @@ if ($ascii.Contains("DoW4.Armoury.release.local.json") -or $ascii.Contains('"dev
 
 # A group's line in README.txt and the release notes: its pack count, (Experimental), and its optional file.
 function Get-GroupLine([string]$g) {
-  $n = @($ship | Where-Object Group -eq $g).Count
-  if ($g -eq "DoW4 Pauldrons" -and $n -eq 0) { return "- $g (read from your own game while it runs)" }
+  $n = @($ship | Where-Object { $_.Group -eq $g -and -not $_.TurnOf }).Count
+  $t = @($turned | Where-Object Group -eq $g).Count
+  if ($builtIn.ContainsKey($g)) { return "- $g ($($builtIn[$g]), read from your own game while it runs)" }
   $name = if ($experimental -contains $g) { "$g (Experimental)" } else { $g }
-  if ($optional.Contains($g)) { return "- $name ($n): optional file $(Get-OptionalZip $g), a separate download" }
-  return "- $name ($n)"
+  $more = if ($t -gt 0) { "; the main file adds $t turned for the other shoulder" } else { "" }
+  if ($optional.Contains($g)) { return "- $name ($n): optional file $(Get-OptionalZip $g), a separate download$more" }
+  return "- $name ($($n + $t))"
 }
 
 # README.txt and CREDITS.txt with this version's groups.
 $groupText = ($first | ForEach-Object { Get-GroupLine $_ }) -join "`r`n"
-$readme = (Get-Content (Join-Path $root "package\README.txt") -Raw).Replace("{{VERSION}}", $version).Replace("{{PACKS}}", $packsVersion).Replace("{{GROUPS}}", $groupText)
+$readme = (Get-Content (Join-Path $root "package\README.txt") -Raw).Replace("{{VERSION}}", $version).Replace("{{PADS}}", [string]$optVersion["SM2 Pauldrons"]).Replace("{{GROUPS}}", $groupText)
 $credits = (Get-Content (Join-Path $root "package\CREDITS.txt") -Raw).Replace("{{VERSION}}", $version)
+if ($readme -match '\{\{') { throw "package\README.txt has a field package.ps1 doesn't fill" }
 $readmePath = Join-Path $build "README.txt"
 $creditsPath = Join-Path $build "CREDITS.txt"
 [IO.File]::WriteAllText($readmePath, $readme.Replace("`r`n", "`n").Replace("`n", "`r`n"))
@@ -276,18 +326,19 @@ finally {
 # The optional files: a group's packs and its own version file, nothing the main zip holds.
 $optZips = @()
 foreach ($g in $optional.Keys) {
-  $packs = @($ship | Where-Object Group -eq $g)
+  $packs = @($ship | Where-Object { $_.Group -eq $g -and -not $_.TurnOf })
   if ($packs.Count -eq 0) { throw "optional file $(Get-OptionalZip $g): no $g packs in $Parts" }
   $tag = $optional[$g].Substring("DoW4-Armoury-".Length)
   $verName = "$base/parts/packs-version-$tag.txt"
-  $verPath = Join-Path $build "packs-version-$tag.txt"
-  [IO.File]::WriteAllText($verPath, $packsVersion)
-  $oz = Join-Path $dist (Get-OptionalZip $g)
-  if ($packsVersion -ne $version -and (Test-Path $oz)) {
+  if ($optVersion[$g] -ne $version) {
     # Its pieces were compared with this release's above: the uploaded file stays as it is.
-    $optZips += [pscustomobject]@{ Group = $g; Path = $oz; Name = (Split-Path $oz -Leaf); Packs = $packs; Version = $verName; Hash = "" }
+    $oz = Join-Path $released (Get-OptionalZip $g)
+    $optZips += [pscustomobject]@{ Group = $g; Path = $oz; Name = (Split-Path $oz -Leaf); Packs = $packs; Version = $verName; Hash = ""; Kept = $true }
     continue
   }
+  $verPath = Join-Path $build "packs-version-$tag.txt"
+  [IO.File]::WriteAllText($verPath, $optVersion[$g])
+  $oz = Join-Path $dist (Get-OptionalZip $g)
   Remove-Item $oz -Force -ErrorAction SilentlyContinue
   $archive = [IO.Compression.ZipFile]::Open($oz, [IO.Compression.ZipArchiveMode]::Create)
   try {
@@ -297,7 +348,7 @@ foreach ($g in $optional.Keys) {
   finally {
     $archive.Dispose()
   }
-  $optZips += [pscustomobject]@{ Group = $g; Path = $oz; Name = (Split-Path $oz -Leaf); Packs = $packs; Version = $verName; Hash = "" }
+  $optZips += [pscustomobject]@{ Group = $g; Path = $oz; Name = (Split-Path $oz -Leaf); Packs = $packs; Version = $verName; Hash = ""; Kept = $false }
 }
 
 # The code zip for the GitHub release: the plugin DLL, nothing else (installs of 0.4.2 fetch it once with their old updater).
@@ -339,9 +390,16 @@ $outside = @($zipEntries | Where-Object { -not $_.StartsWith("$base/") })
 if ($outside.Count -gt 0) { throw "the zip holds files outside ${base}: $($outside -join ', ')" }
 $held = @($zipEntries | Where-Object { $hidden -contains (& $packOf $_) })
 if ($held.Count -gt 0) { throw "the zip holds hidden packs: $($held[0])" }
-$optIds = @($ship | Where-Object { $optional.Contains($_.Group) } | ForEach-Object Id)
+$optIds = @($ship | Where-Object { Test-Optional $_ } | ForEach-Object Id)
 $inMain = @($zipEntries | Where-Object { $optIds -contains (& $packOf $_) })
 if ($inMain.Count -gt 0) { throw "the main zip holds an optional file's pack: $($inMain[0])" }
+# Every pack in it is one listed to ship (no developer's group), and the turned ones are there as a part.json alone.
+$strange = @($zipEntries | ForEach-Object { & $packOf $_ } | Where-Object { $_ -and @($mainShip | ForEach-Object Id) -notcontains $_ } | Sort-Object -Unique)
+if ($strange.Count -gt 0) { throw "the main zip holds packs that don't ship: $($strange -join ', ')" }
+foreach ($id in $turnedIds) {
+  $e = @($zipEntries | Where-Object { (& $packOf $_) -eq $id })
+  if ($e.Count -ne 1 -or $e[0] -ne "$base/parts/$id/part.json") { throw "the main zip must hold $id/part.json alone: $($e -join ', ')" }
+}
 # The optional zips: their group's packs and their version file, under parts only, nothing the main zip holds.
 $mainSet = [Collections.Generic.HashSet[string]]::new([string[]]$zipEntries, [StringComparer]::OrdinalIgnoreCase)
 foreach ($o in $optZips) {
@@ -352,7 +410,7 @@ foreach ($o in $optZips) {
   $both = @($entries | Where-Object { $mainSet.Contains($_) })
   if ($both.Count -gt 0) { throw "$($o.Name) would overwrite the main zip's $($both[0])" }
   $o.Hash = (Get-FileHash $o.Path -Algorithm SHA256).Hash.ToLower()
-  Set-Content (Join-Path $dist "$($o.Name).sha256") "$($o.Hash)  $($o.Name)"
+  if (-not $o.Kept) { Set-Content (Join-Path $dist "$($o.Name).sha256") "$($o.Hash)  $($o.Name)" }
 }
 
 $zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
@@ -369,7 +427,7 @@ if ($Notes -ne "") { $body = (Get-Content $Notes -Raw).Trim() + "`n`n" }
 $groupList = ($first | ForEach-Object { Get-GroupLine $_ }) -join "`n"
 $optionalText = ($optZips | ForEach-Object {
     $label = if ($experimental -contains $_.Group) { "$($_.Group) (Experimental)" } else { $_.Group }
-    "`n`n**Optional file:** $label is a separate download on the same Nexus Mods page (``$($_.Name)``, $($_.Packs.Count) pieces). It needs DoW4 Armoury $packsVersion or later: extract it into the same folder after the main file. Without it, the panel shows the group's heading and says it isn't installed."
+    "`n`n**Optional file:** $label is a separate download on the same Nexus Mods page (``$($_.Name)``, $($_.Packs.Count) pieces). It needs DoW4 Armoury $($optVersion[$_.Group]) or later: extract it into the same folder after the main file. Without it, the panel shows the group's heading and says it isn't installed.$(if ($_.Kept) { " The file hasn't changed since $($optVersion[$_.Group]): if you have it, there is nothing to download again." })"
   }) -join ""
 $optionalSha = ($optZips | ForEach-Object { "`n- ``$($_.Name)``: ``$($_.Hash)``" }) -join ""
 $body += @"
@@ -395,7 +453,7 @@ Check a download in PowerShell with ``Get-FileHash <file>``.
 $body | Set-Content (Join-Path $dist "release-notes.md")
 
 Write-Host "zip:    $zip ($([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB, Nexus Mods main file)"
-foreach ($o in $optZips) { Write-Host "option: $($o.Path) ($([math]::Round((Get-Item $o.Path).Length / 1MB, 1)) MB, Nexus Mods optional file)" }
+foreach ($o in $optZips) { Write-Host "option: $($o.Path) ($([math]::Round((Get-Item $o.Path).Length / 1MB, 1)) MB, Nexus Mods optional file$(if ($o.Kept) { ', unchanged: already uploaded' }))" }
 Write-Host "code:   $codeZip ($([math]::Round((Get-Item $codeZip).Length / 1KB)) KB, GitHub)"
 Write-Host "sha256 zip $zipHash"
 foreach ($o in $optZips) { Write-Host "sha256 $($o.Name) $($o.Hash)" }

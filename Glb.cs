@@ -199,6 +199,25 @@ internal sealed class GlbMesh
       WrongW = wrong, CheckedW = checkedW, Joints = joints.ToArray(), Weights = weights.ToArray() };
   }
 
+  /// <summary>The mesh turned half round its upright axis, then moved (part.json "turn_of", "shift_m": a left pad on the
+  /// right shoulder). A turn, no mirror: the winding, the tangents' handedness and any lettering stay as they are.</summary>
+  internal void TurnRound(float x, float y, float z)
+  {
+    for (var i = 0; i + 2 < Pos.Length; i += 3)
+    {
+      Pos[i] = x - Pos[i];
+      Pos[i + 1] += y;
+      Pos[i + 2] = z - Pos[i + 2];
+      Normal[i] = -Normal[i];
+      Normal[i + 2] = -Normal[i + 2];
+    }
+    for (var i = 0; i + 3 < Tangent.Length; i += 4)
+    {
+      Tangent[i] = -Tangent[i];
+      Tangent[i + 2] = -Tangent[i + 2];
+    }
+  }
+
   /// <summary>Per triangle, in the file's own (glTF) frame: the handedness its UVs call for against the stored w of its
   /// first vertex.</summary>
   static void Handedness(float[] p, float[] n, float[] t, float[] u, int[] idx, ref int wrong, ref int checkedW)
