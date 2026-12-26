@@ -144,10 +144,11 @@ it goes on, what it replaces or hides, skinning), `LOD0.glb` to `LOD5.glb`, and 
 `"two_sided": true` marks a pack whose second half of triangles is the first half turned round (back faces: hoods
 and cloth that show from both sides; the build PC's two_sided.py makes them, skin weights kept).
 
-## Permissions
+## License and credit
 
-The source is published so players can check what the mod does and build it themselves. Please ask before reusing
-the code or uploading the mod elsewhere: admin@dow4painter.com. See [LICENSE](LICENSE).
+Code is [MIT](LICENSE); text and images made for this project are [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Use it, change it and ship it in your own mod, and credit **Andreas "Uriel1339" Lopez** (https://dow4painter.com).
+[NOTICE.md](NOTICE.md) has the details and what the license doesn't cover.
 
 Some pieces come from Dawn of War IV's and Space Marine 2's own models; they belong to their owners. Written with
 help from Claude (AI). It's a fan project, not made or endorsed by KING Art Games, Deep Silver, Saber Interactive,
