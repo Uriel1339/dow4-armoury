@@ -3,8 +3,8 @@ https://dow4painter.com
 
 Adds pieces to the units in Dawn of War IV's Army Painter: helmets, heads, pauldrons, back pieces,
 arms and cockpit parts. Each piece takes the paint of the scheme on show, like the unit's own parts.
-The pieces show in the Army Painter (and in DoW4 Painter's Studio screenshots, if you have it).
-Battle support is coming soon; for now battles show the stock models.
+The pieces show in the Army Painter (and in DoW4 Painter's Studio screenshots, if you have it) and,
+since 0.5.0, on your units in single-player battles (IN BATTLE below).
 
 
 GROUPS IN THIS VERSION
@@ -41,6 +41,26 @@ HOW TO USE IT
 - Your pieces are kept per scheme and unit type in BepInEx\config\DoW4.Armoury\picks.json.
 
 
+IN BATTLE
+
+- New in 0.5.0: skirmish, campaign and Last Stand. Not every situation is tested yet; to go back to
+  stock models, set [Battle] Pieces to false in the settings file.
+- After updating from 0.4.9 or older, show each unit that has pieces in the Painter once.
+- Every unit of a scheme with pieces wears them in battle, on the same bones and in the scheme's
+  colours, an AI army in that scheme too.
+- The Painter writes down how each unit type wears its pieces while it shows that unit
+  (BepInEx\config\DoW4.Armoury\battle-recipes.json). After changing a unit's pieces, show that unit
+  in the Painter once (each squad member and the sergeant if they differ); until then the battle uses
+  the last recipe, or the stock model.
+- Switching [Battle] Pieces or the multiplayer box off during a battle brings the stock models back.
+- Chaos Space Marines of the Chaos Rises mod are unit types of their own: pieces made for Space Marine
+  units stay off them.
+- Multiplayer battles show stock models. To see your pieces in games from a
+  private lobby (on your screen only), tick
+  Armoury under Settings > Game > Multiplayer & Co-op, at your own risk. A game that closes during a
+  multiplayer battle with that box ticked keeps it off for the next session.
+
+
 WITH DOW4 PAINTER (OPTIONAL)
 
 DoW4 Painter (https://dow4painter.com/in-game/) is not needed (0.4.7 fixed helmets and heads that
@@ -59,8 +79,8 @@ INSTALL
    (Steam: right-click Dawn of War IV > Manage > Browse local files).
    The files go to BepInEx\plugins\DoW4.Armoury.
 3. Optional: extract DoW4-Armoury-SM2-Pauldrons-{{PADS}}.zip into the same folder for the SM2
-   pads. It needs DoW4 Armoury {{PADS}} or later and replaces none of this zip's files. The
-   pads are the same since {{PADS}}: if you have that file, there's nothing to download again.
+   pads. It needs DoW4 Armoury {{PADS}} or later and replaces none of this zip's files. An older
+   pads file still works, but {{PADS}} adds the simpler models battles use for units further away.
 4. Start the game and open the Painter.
 
 Updating: extract the new zip over the old version. Your picks stay.
@@ -83,6 +103,12 @@ an earlier zip installed them, the panel hides them; your picks keep them for wh
 SETTINGS (BepInEx\config\com.dow4painter.armoury.cfg)
 
 [General] Enabled   true: the Armoury panel in the Painter.
+[Battle] Pieces   true: your pieces in battle; false: battles show stock models.
+[Battle] MaxUnits   200: units past this many stay stock until there is room.
+[Battle] MaxTextureMB   1024: graphics memory (MB) for the battle pieces' own textures; past it the
+  battle's pieces go off (the BepInEx log says why).
+[Battle] PaintData   Load; Seen is the older way of getting a unit's paint data, for comparing.
+[Multiplayer] Armoury   false: multiplayer battles show stock models (the settings row above).
 [Panel] Left, Bottom   where the panel sits (pixels of a 1920 x 1080 screen); dragging it sets them.
 
 

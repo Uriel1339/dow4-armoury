@@ -95,6 +95,9 @@ internal sealed class Mounted
   /// <summary>With HideAbove on the Company Master's head: the material types HideAbove counts for; the head's others go
   /// whole (Hide.Rule.Edge).</summary>
   public HashSet<int>? HideEdge;
+  /// <summary>The head joint in the model's space when HideAbove and HideWithin were measured: a battle measures them from
+  /// its own unit's head, whatever its pose (BattleHide).</summary>
+  public Matrix4x4? HideHead;
   public Mesh BakeMesh = null!;
   public int[] TrianglesPerType = Array.Empty<int>();
   public string[] TypeNames = Array.Empty<string>();
@@ -652,6 +655,7 @@ internal static class Mounts
         var up = model.InverseTransformDirection(Vector3.up).normalized;
         var low = Bottom(m, model, up) - 0.01f;
         m.HideAbove = (up, low);
+        m.HideHead = Find(model, "head_JNT") is { } hj ? JointIn(model, hj) : null;
         var within = HideWithinOn.Any(u => arche == u || arche.StartsWith(u + "_", StringComparison.Ordinal));
         if (within && InHeadsPlace(pack) && Find(model, "head_JNT") is { } headJoint)
         {
@@ -828,6 +832,10 @@ internal static class Mounts
     }
     return b;
   }
+
+  /// <summary>A joint's place and turn in the model's space (its scale left out: a piece can shrink it to nothing).</summary>
+  internal static Matrix4x4 JointIn(Transform model, Transform joint) =>
+    Matrix4x4.TRS(model.InverseTransformPoint(joint.position), Quaternion.Inverse(model.rotation) * joint.rotation, Vector3.one);
 
   /// <summary>Unit types where a skinned piece hides only what lies above its lower edge (Hide.Rule.Above).</summary>
   static readonly string[] HideAboveOn = { "arch_spm_terminator", "arch_spm_terminatorcpt", "arch_spm_librarian", "spm_terminator", "spm_terminatorcpt", "spm_librarian" };

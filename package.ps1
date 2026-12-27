@@ -106,9 +106,11 @@ function Get-GroupOf([string]$id, $json) {
   return "Other"
 }
 
-# What a pack folder may hold (Pack.cs reads part.json, LOD0.glb and the maps); anything else stays home. 0.4.5: LOD1-5.glb
-# stay home too (the plugin never reads them; 82 MB of the 0.4.4 zip).
-$packFile = '^(part\.json|LOD0\.glb|(materials|normal|ao|curvature|albedo)\.png)$'
+# What a pack folder may hold (Pack.cs reads part.json, LOD0.glb and the maps; BattleKinds reads the lower levels for
+# units further from the camera in battle, the next finer level standing in where one is missing); anything else stays
+# home. Andreas Dec 23: LOD0 for the Painter, LOD3 and LOD5 for battles (about 95 MB more unpacked instead of 434 MB
+# for LOD1-5): battle zoom uses LOD3, far units LOD5; LOD1-2 fall back to LOD0, LOD4 to LOD3. Main and optional zips.
+$packFile = '^(part\.json|LOD[035]\.glb|(materials|normal|ao|curvature|albedo)\.png)$'
 $ship = @()
 $left = @{}
 foreach ($dir in Get-ChildItem $Parts -Directory | Sort-Object Name) {
@@ -122,7 +124,7 @@ foreach ($dir in Get-ChildItem $Parts -Directory | Sort-Object Name) {
   if ($first -notcontains $group) { $left[$group] += 1; continue }
   if ($json.id -and $json.id -ne $id) { Write-Warning "$id`: part.json id is $($json.id); the panel uses the folder name" }
   $files = @(Get-ChildItem $dir.FullName -File | Where-Object { $_.Name -match $packFile } | Sort-Object Name)
-  $other = @(Get-ChildItem $dir.FullName | Where-Object { $_.Name -notmatch $packFile -and $_.Name -notmatch '^LOD[1-5]\.glb$' })
+  $other = @(Get-ChildItem $dir.FullName | Where-Object { $_.Name -notmatch $packFile -and $_.Name -notmatch '^LOD[124]\.glb$' })
   if ($other.Count -gt 0) { Write-Warning "$id`: not shipped: $(($other | ForEach-Object Name) -join ', ')" }
   $turnOf = [string]$json.turn_of
   if ($turnOf -ne "" -and $files.Count -ne 1) { throw "$id turns ${turnOf}: it must hold a part.json alone" }
@@ -431,7 +433,7 @@ $optionalText = ($optZips | ForEach-Object {
   }) -join ""
 $optionalSha = ($optZips | ForEach-Object { "`n- ``$($_.Name)``: ``$($_.Hash)``" }) -join ""
 $body += @"
-DoW4 Armoury $version adds pieces to the units in Dawn of War IV's Army Painter. The pieces take the paint of the scheme on show. They show in the Army Painter (and DoW4 Painter's Studio screenshots). Battle support is coming soon; for now battles show the stock models. Groups in this version:
+DoW4 Armoury $version adds pieces to the units in Dawn of War IV's Army Painter. The pieces take the paint of the scheme on show. They show in the Army Painter, in DoW4 Painter's Studio screenshots and in single-player battles. Groups in this version:
 
 $groupList
 

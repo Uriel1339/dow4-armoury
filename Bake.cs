@@ -267,7 +267,7 @@ internal static class Bake
   }
 
   /// <summary>The sum of a map's channels (the colour map's without alpha) over 32 x 32 samples, and a note.</summary>
-  static (long Sum, string Note) Sum(Material look, string name, bool colour)
+  internal static (long Sum, string Note) Sum(Material look, string name, bool colour)
   {
     var tex = look != null && !look.WasCollected ? look.GetTexture(name) : null;
     if (tex == null || tex.WasCollected)

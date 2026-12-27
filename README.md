@@ -2,7 +2,8 @@
 
 A BepInEx plugin for Dawn of War IV that adds pieces to the units in the Army Painter: helmets, heads, pauldrons,
 back pieces, arms and cockpit parts. Each piece takes the paint of the scheme on show. The pieces show in the Army
-Painter (and in DoW4 Painter's Studio screenshots). Battle support is coming soon; for now battles show the stock models.
+Painter, in DoW4 Painter's Studio screenshots and, since 0.5.0, in single-player battles (skirmish, campaign, Last
+Stand).
 
 Download: the release zip on Nexus Mods, https://www.nexusmods.com/warhammer40000dawnofwariv/mods/121. This repo holds the code only; the part
 packs (meshes and maps) ship in the Nexus zip. GitHub releases (0.4.2 and later) carry the code only,
@@ -96,7 +97,27 @@ Ctrl+Z takes back the last change to the pieces, Ctrl+Y or Ctrl+Shift+Z brings i
 taken off, moved, turned, sized and coloured pieces of the scheme on show, 60 steps. Only pieces: when
 the scheme's paint changed last, the keys go to the game's own undo as before. Choosing another scheme starts over.
 
-Settings (`BepInEx\config\com.dow4painter.armoury.cfg`): `[General] Enabled`, `[Panel] Left` and `Bottom`.
+In battle (0.5.0; `[Battle] Pieces = false` brings the stock models back), every unit of a scheme with picks on this
+PC wears its pieces as the Painter shows them: on the same
+bones, following the animations, with the same parts hidden, in the scheme's colours. The Painter writes down how
+each unit type wears its pieces (`BepInEx\config\DoW4.Armoury\battle-recipes.json`) while it shows that unit, so
+after changing a unit's pieces, open the Painter on that unit once; until then the battle uses its last recipe, or
+stock models (the BepInEx log says which). Recipes written by a build before 0.4.7 still work, less exactly: show those
+units in the Painter once too. Pieces follow the scheme: an AI army in a scheme with picks wears them
+too. A unit shows its stock parts until its pieces are painted and those parts can be hidden, a moment after the
+battle starts. Models whose id starts with `csm_` (Chaos Space Marines of the Chaos Rises mod) count as unit types of
+their own (`csm_` and the model's name, UnitTypes.cs), in the Painter and in battle: pieces made for `spm_` units stay
+off them, and a part.json can name them (`"units": ["csm"]` for all).
+Multiplayer battles show stock models unless the lobby is private and you tick Armoury under Settings,
+Game, Multiplayer & Co-op; then only you see the pieces. A game that closes during a multiplayer battle with that box ticked keeps it off for the
+next session.
+
+Settings (`BepInEx\config\com.dow4painter.armoury.cfg`): `[General] Enabled`, `[Panel] Left` and `Bottom`,
+`[Battle] Pieces` (on: your pieces in battle; off: stock models), `[Battle] MaxUnits` (200; units past it stay stock until there
+is room),
+`[Battle] MaxTextureMB` (1024; graphics memory the battle pieces' own textures may hold, past it the battle's pieces go
+off and the BepInEx log says why), `[Battle] PaintData` (Load; Seen is the older way, for comparing),
+`[Multiplayer] Armoury` (off).
 `[Dev] Bridge` (off) runs test commands from `BepInEx\config\DoW4.Armoury\dev-cmd.txt`; it is for development only.
 
 ## Build

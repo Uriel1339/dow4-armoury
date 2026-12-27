@@ -51,7 +51,7 @@ internal static class Hide
 
   static readonly List<Trim> Trims = new();
 
-  sealed class Rule
+  internal sealed class Rule
   {
     public int Part = -1;
     /// <summary>Whole-part rules of several parts (Dec 19: the head and the sergeant's head, the Phobos Captain's hip
@@ -894,6 +894,10 @@ internal static class Hide
 
   internal static bool Has(string key) => Rules.ContainsKey(key);
 
+  /// <summary>Battle support (BattleRecipes): a key's rule as the Painter made it, for the battle copy of the unit; null
+  /// when the key has none.</summary>
+  internal static Rule? RuleOf(string key) => Rules.TryGetValue(key, out var r) ? r : null;
+
   /// <summary>A key's rule goes; the rest stay hidden.</summary>
   internal static void Clear(string key, Transform? model)
   {
@@ -1248,7 +1252,7 @@ internal static class Hide
   /// and of a piece it cut into several, the small bits that came loose (at most 5% of it) go. Collapsed triangles
   /// don't count. by: per triangle, 1 + the rule that hid it, 0 kept.
   /// </summary>
-  static List<int> IslandRest(int[] tri, int[] by, Rule[] rules, Vector3[] pv)
+  internal static List<int> IslandRest(int[] tri, int[] by, Rule[] rules, Vector3[] pv)
   {
     var n = tri.Length / 3;
     var more = new List<int>();
@@ -1413,7 +1417,7 @@ internal static class Hide
   /// buffer is read back after the write. source: the mesh the copy was made from, whose buffer must be another one.
   /// Returns the buffer as it was (16 or 32 bit).
   /// </summary>
-  static (ushort[]? Short, int[]? Long) Collapse(Mesh target, int[][] tris, List<int>[] hid, Mesh? source)
+  internal static (ushort[]? Short, int[]? Long) Collapse(Mesh target, int[][] tris, List<int>[] hid, Mesh? source)
   {
     GraphicsBuffer? buf = null;
     GraphicsBuffer? from = null;

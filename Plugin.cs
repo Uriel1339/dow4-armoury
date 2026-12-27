@@ -39,7 +39,7 @@ namespace DoW4.Armoury;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.armoury";
-  public const string Version = "0.4.9";
+  public const string Version = "0.5.0";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -55,7 +55,7 @@ public class Plugin : BasePlugin
     Cfg = new Settings(Config);
     ClassInjector.RegisterTypeInIl2Cpp<Driver>();
     var harmony = new Harmony(Guid);
-    foreach (var hooks in new[] { typeof(SceneHooks), typeof(PainterHooks), typeof(PlaceInput), typeof(SelWatch), typeof(PieceUndo) })
+    foreach (var hooks in new[] { typeof(SceneHooks), typeof(PainterHooks), typeof(PlaceInput), typeof(SelWatch), typeof(BattleUnits), typeof(PieceUndo) })
     {
       try
       {
@@ -67,11 +67,11 @@ public class Plugin : BasePlugin
       }
     }
     AddComponent<Driver>();
-    // Its section of the shared Mods in multiplayer menu: a placeholder until the Armoury shows pieces in battles.
+    // Its section of the shared Mods in multiplayer menu: pieces in multiplayer battles, on this PC only (BattleUnits).
     MpGuard = DoW4.Shared.MultiplayerMenu.Guard("armoury");
     DoW4.Shared.MultiplayerMenu.Add(Logger, "armoury", 30, "Armoury",
-      "Placeholder: the Armoury has no battle support yet (battles show stock models), so this changes nothing for now. "
-      + "Battle support will read it.",
+      "At your own risk: your Armoury pieces on units in battles from a private lobby too, on your screen only (other players "
+      + "see stock models). Needs [Battle] Pieces on. Off, and in public or ranked games: stock models.",
       () => Cfg.Multiplayer.Value, v => Cfg.Multiplayer.Value = v, () => Cfg.Multiplayer.Value && !MpGuard.Safe,
       () => Cfg.Multiplayer.Value && MpGuard.Use(), () => Cfg.Multiplayer.Value && MpGuard.Safe ? DoW4.Shared.MultiplayerMenu.SafeNote : "");
     Logger.LogInfo($"DoW4 Armoury {Version} loaded ({(Cfg.Enabled.Value ? "on" : "off")})");
@@ -81,9 +81,9 @@ public class Plugin : BasePlugin
   /// for the next one).</summary>
   internal static DoW4.Shared.MultiplayerMenu.CrashGuard MpGuard = null!;
 
-  /// <summary>For battle support (none yet: battles show stock models): pieces stay off in this battle. multiplayer: the
-  /// battle is a multiplayer one (the dev bridges' "pretend" makes any battle count); then only [Multiplayer] Armoury
-  /// on lets them through, on this PC only. Ask it only from battle code.</summary>
+  /// <summary>For battle support (BattleUnits): pieces stay off in this battle. multiplayer: the battle is a multiplayer
+  /// one (the dev bridges' "pretend" makes any battle count); then only [Multiplayer] Armoury on lets them through, on
+  /// this PC only. Ask it only from battle code.</summary>
   internal static bool BattleStock(bool multiplayer) =>
     (multiplayer || DoW4.Shared.MultiplayerMenu.Pretend) && !(Cfg.Multiplayer.Value && MpGuard.Use());
 }
@@ -95,13 +95,24 @@ internal sealed class Settings
   internal readonly ConfigEntry<float> PanelLeft;
   internal readonly ConfigEntry<float> PanelBottom;
   internal readonly ConfigEntry<bool> Multiplayer;
+  internal readonly ConfigEntry<bool> BattlePieces;
+  internal readonly ConfigEntry<int> MaxUnits;
+  internal readonly ConfigEntry<int> MaxTextureMB;
+  internal readonly ConfigEntry<PaintDataFrom> PaintData;
+
+  /// <summary>Battle pieces are wanted at all (single player; multiplayer asks for more: BattleUnits.Decide).</summary>
+  internal bool InBattle => Enabled.Value && BattlePieces.Value;
 
   internal Settings(ConfigFile c)
   {
     Enabled = c.Bind("General", "Enabled", true, "Parts on the Painter's units: the Armoury panel in the Painter (bottom left).");
     PanelLeft = c.Bind("Panel", "Left", 16f, "The panel's left edge, in pixels of a 1920 x 1080 screen.");
     PanelBottom = c.Bind("Panel", "Bottom", 110f, "The panel's bottom edge, in pixels of a 1920 x 1080 screen (it grows upwards).");
-    Multiplayer = c.Bind("Multiplayer", "Armoury", false, "Placeholder until the Armoury shows pieces in battles (it has no battle support yet; battles show stock models). Then, at your own risk: pieces in multiplayer battles too, on your screen only. Also a tick box in the game's Settings, Game, Multiplayer & Co-op.");
+    Multiplayer = c.Bind("Multiplayer", "Armoury", false, "At your own risk: pieces in battles from a private lobby too, on your screen only (other players see stock models; public and ranked games always do). Needs [Battle] Pieces on. Also a tick box in the game's Settings, Game, Multiplayer & Co-op.");
+    BattlePieces = c.Bind("Battle", "Pieces", true, "Your Armoury pieces on units in single-player battles (skirmish, campaign, Last Stand), as the Painter shows them. Open the Painter on a unit once after changing its pieces. Off: battles show stock models.");
+    MaxUnits = c.Bind("Battle", "MaxUnits", 200, "Most units with pieces in one battle; the rest stay stock. 0: no limit.");
+    MaxTextureMB = c.Bind("Battle", "MaxTextureMB", 1024, "Most graphics memory (MB) the battle pieces' own textures may hold (piece bakes, position and part maps, part mask copies). Past it, battle pieces go off for the rest of that battle and the BepInEx log says why. 0: no limit.");
+    PaintData = c.Bind("Battle", "PaintData", PaintDataFrom.Load, "Where battle pieces get a unit's paint data from. Load: the Armoury loads it itself once the battle runs. Seen: kept from the game's own bakes while the battle loads (the older way, for comparing).");
     Bridge = c.Bind("Dev", "Bridge", false, new ConfigDescription("For testing: run commands from BepInEx/config/DoW4.Armoury/dev-cmd.txt.", null, "Advanced"));
   }
 }
@@ -123,10 +134,13 @@ internal sealed class Driver : MonoBehaviour
     {
       Step("link", Share.Link);
       Step("pieces", Mounts.Tick);
+      Step("battle recipes", BattleRecipes.Tick);
       Step("game parts", GameParts.Tick);
       Step("hover", HoverShade.Tick);
       Step("bake", BakeStep);
     }
+    // Also with the mod switched off: a battle under way gets its stock models back.
+    Step("battle", BattleUnits.Tick);
     Step("bridge", Bridge.Tick);
     Step("selection", SelWatch.Tick);
     Step("undo", PieceUndo.Tick);
@@ -183,6 +197,7 @@ internal sealed class Driver : MonoBehaviour
     {
       Told(e);
     }
+    Step("battle late", BattleUnits.Late);
   }
 
   static void Told(Exception e)
@@ -715,6 +730,9 @@ internal static class Bridge
           return $"position map {BakeSpace.PosMap}\n" + Bake.All();
         }
         return $"position map {BakeSpace.PosMap}";
+      case "battle":
+        // battle [status|units|probe|recipes|kinds|hide|on|off|reset|perf|puton|takeoff]: battle pieces (BattleUnits)
+        return BattleUnits.Bridge(a);
       case "posprobe":
         // posprobe: binds made, each piece's bake mesh and position map, what "_PositionTexture" holds (BakeSpace.Probe)
         return BakeSpace.Probe();

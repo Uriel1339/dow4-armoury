@@ -467,8 +467,18 @@ internal static class Picks
     return key == Key && model.Pointer == _model && Pending.All(p => Told.Contains(Key + "|" + p.Pack));
   }
 
-  /// <summary>The unit type on show (its archetype id, "spm_intercessor"), "" when none.</summary>
-  internal static string Archetype() => Mounts.Scene?._archetype?.Identifier ?? "";
+  /// <summary>The unit type on show (its archetype id, "spm_intercessor"; a "csm_" model's own type: UnitTypes), "" when
+  /// none.</summary>
+  internal static string Archetype()
+  {
+    var raw = Mounts.Scene?._archetype?.Identifier ?? "";
+    if (raw == "")
+    {
+      return "";
+    }
+    var sub = PainterHooks.Painter?.SelectedSubModel ?? "";
+    return UnitTypes.Of(raw, sub != "" ? sub : Mounts.Scene?._animation?._model is { WasCollected: false } inst ? inst.Descriptor?.Identifier : null);
+  }
 
   /// <summary>Per piece, from its part.json: the unit types it goes on and the ones it never goes on.</summary>
   static readonly Dictionary<string, (string[] Units, string[] NotUnits)> RuleCache = new();
@@ -655,10 +665,12 @@ internal static class Picks
 
   static string _variantsOf = "";
   static string[] _variants = Array.Empty<string>();
+  static int _subCount = -1;
 
   /// <summary>The variants of the unit on show: the Painter's sub model options (AvailableSubModels, named as
   /// SelectedSubModel has them, e.g. spm_intercessor_boltrifle_None_0; its archetype map's ModelIdentifier lacks the
-  /// "_None_0"), in its order; empty when it has none. Read again when the unit or its option count changes.</summary>
+  /// "_None_0"), in its order; empty when it has none. Read again when the unit or its option count changes. Only those
+  /// of the unit type on show (an archetype can list "csm_" models too: UnitTypes).</summary>
   internal static string[] Variants()
   {
     var archetype = Archetype();
@@ -666,13 +678,15 @@ internal static class Picks
     try
     {
       var subs = PainterHooks.Painter?.AvailableSubModels;
-      if (subs != null && archetype == _variantsOf && subs.Count == _variants.Length)
+      if (subs != null && archetype == _variantsOf && subs.Count == _subCount)
       {
         return _variants;
       }
+      _subCount = subs?.Count ?? -1;
+      var raw = Mounts.Scene?._archetype?.Identifier ?? "";
       for (var i = 0; subs != null && i < subs.Count; i++)
       {
-        if (subs[i] is { } id && Share.VariantName.IsMatch(id) && !o.Contains(id))
+        if (subs[i] is { } id && Share.VariantName.IsMatch(id) && !o.Contains(id) && UnitTypes.Of(raw, id) == archetype)
         {
           o.Add(id);
         }
@@ -801,7 +815,7 @@ internal static class Picks
   internal static bool Follow()
   {
     var model = Mounts.Model;
-    var archetype = Mounts.Scene?._archetype?.Identifier ?? "";
+    var archetype = Archetype();
     if (model == null || archetype == "")
     {
       return false;

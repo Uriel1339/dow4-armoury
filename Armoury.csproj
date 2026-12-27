@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>DoW4.Armoury</AssemblyName>
     <RootNamespace>DoW4.Armoury</RootNamespace>
-    <Version>0.4.9</Version>
+    <Version>0.5.0</Version>
     <Product>DoW4 Armoury</Product>
   </PropertyGroup>
 
@@ -14,6 +14,9 @@
     <!-- HoverShade: HDRP's material setup for the see-through hover copy. -->
     <Reference Include="Unity.RenderPipelines.HighDefinition.Runtime"><HintPath>$(Interop)\Unity.RenderPipelines.HighDefinition.Runtime.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Unity.RenderPipelines.Core.Runtime"><HintPath>$(Interop)\Unity.RenderPipelines.Core.Runtime.dll</HintPath><Private>false</Private></Reference>
+    <!-- Battle pieces are for private lobbies only (BattleLobby). -->
+    <Reference Include="KingArt.KaosClient.Public"><HintPath>$(Interop)\KingArt.KaosClient.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.Kaos.DoW.ClientApi.Public"><HintPath>$(Interop)\KingArt.Kaos.DoW.ClientApi.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.Input.Public"><HintPath>$(Interop)\KingArt.Input.Public.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 
