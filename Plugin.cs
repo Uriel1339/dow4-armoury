@@ -39,7 +39,7 @@ namespace DoW4.Armoury;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.armoury";
-  public const string Version = "0.4.8";
+  public const string Version = "0.4.9";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -55,7 +55,7 @@ public class Plugin : BasePlugin
     Cfg = new Settings(Config);
     ClassInjector.RegisterTypeInIl2Cpp<Driver>();
     var harmony = new Harmony(Guid);
-    foreach (var hooks in new[] { typeof(SceneHooks), typeof(PainterHooks), typeof(PlaceInput), typeof(SelWatch) })
+    foreach (var hooks in new[] { typeof(SceneHooks), typeof(PainterHooks), typeof(PlaceInput), typeof(SelWatch), typeof(PieceUndo) })
     {
       try
       {
@@ -129,6 +129,7 @@ internal sealed class Driver : MonoBehaviour
     }
     Step("bridge", Bridge.Tick);
     Step("selection", SelWatch.Tick);
+    Step("undo", PieceUndo.Tick);
     Step("panel", Panel.Tick);
     if (Plugin.Cfg.Enabled.Value)
     {
@@ -243,6 +244,9 @@ internal static class Bridge
   {
     switch (a[0])
     {
+      case "undo": return PieceUndo.Undo() + "\n" + PieceUndo.State();
+      case "redo": return PieceUndo.Redo() + "\n" + PieceUndo.State();
+      case "history": PieceUndo.Look(); return PieceUndo.State();
       case "packs":
         if (!Directory.Exists(Pack.Root))
         {

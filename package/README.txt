@@ -36,6 +36,7 @@ HOW TO USE IT
   controls below the list move, turn, size, mirror, recolour and remove it.
 - Click to place: click the unit where the piece goes. It sits on the surface there and moves with
   the bone under it. Bones shows the skeleton and the piece's usual places.
+- Ctrl+Z takes back your last change to a piece, Ctrl+Y brings it back.
 - Colours: each material of the piece takes one of the scheme's colours, or keeps its own.
 - Your pieces are kept per scheme and unit type in BepInEx\config\DoW4.Armoury\picks.json.
 

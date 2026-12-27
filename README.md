@@ -92,6 +92,10 @@ key lights missed them), and a painted piece's wear map takes the value proporti
 paint from, so the scheme's dirt and wear layers cover it as they cover the unit (`WearMatch` in Bake.cs: edge wear
 by the piece's edges, dirt and grime by its ambient occlusion).
 
+Ctrl+Z takes back the last change to the pieces, Ctrl+Y or Ctrl+Shift+Z brings it back (0.4.9, `PieceUndo.cs`): put on,
+taken off, moved, turned, sized and coloured pieces of the scheme on show, 60 steps. Only pieces: when
+the scheme's paint changed last, the keys go to the game's own undo as before. Choosing another scheme starts over.
+
 Settings (`BepInEx\config\com.dow4painter.armoury.cfg`): `[General] Enabled`, `[Panel] Left` and `Bottom`.
 `[Dev] Bridge` (off) runs test commands from `BepInEx\config\DoW4.Armoury\dev-cmd.txt`; it is for development only.
 
