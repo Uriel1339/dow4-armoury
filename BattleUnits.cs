@@ -753,6 +753,8 @@ internal static class BattleUnits
   /// "deopt" (left whole) or "off" (pieces on missing bones stay off).</summary>
   internal static string ExposeMode = "expose";
   static int _exposed;
+  /// <summary>Bodies given their root bone back after their bones were brought out.</summary>
+  static int _rooted;
   static double _exposeMs;
   static string _exposeNote = "";
   /// <summary>Bones a skeleton (avatar) turned out not to have: not looked for again.</summary>
@@ -793,6 +795,9 @@ internal static class BattleUnits
       var t = top.GetChild(i);
       before.Add((t, t.name));
     }
+    // Dec 28 (clone helmets hanging over headless Outriders): a body whose mesh the game is still loading loses its
+    // root bone here, and the unit sank by that bone's place (0.7 m down, 0.5 m forward) under pieces that were right.
+    var roots = top.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.rootBone != null).Select(r => (Skin: r, Bone: r.rootBone.name)).ToList();
     var clock = System.Diagnostics.Stopwatch.StartNew();
     AnimatorUtility.DeoptimizeTransformHierarchy(go);
     var whole = BonesOf(top);
@@ -803,8 +808,20 @@ internal static class BattleUnits
     }
     if (ExposeMode == "expose")
     {
-      var names = before.Select(x => x.Name).Concat(missing).Distinct().ToArray();
+      var names = before.Select(x => x.Name).Concat(missing).Concat(roots.Select(x => x.Bone)).Distinct().ToArray();
       AnimatorUtility.OptimizeTransformHierarchy(go, names);
+    }
+    if (roots.Any(x => x.Skin.rootBone == null))
+    {
+      var now = BonesOf(top);
+      foreach (var (skin, bone) in roots)
+      {
+        if (skin.rootBone == null && now.TryGetValue(bone, out var t))
+        {
+          skin.rootBone = t;
+          _rooted++;
+        }
+      }
     }
     var ms = clock.Elapsed.TotalMilliseconds;
     _exposed++;
@@ -1882,6 +1899,10 @@ internal static class BattleUnits
           ExposeMode = a[2];
         }
         return $"expose {ExposeMode}; {_exposed} model(s), {_exposeMs:F0} ms; {_exposeNote}";
+      case "bones":
+        // battle bones [text]: where each unit's piece bones are in its model's space, and its animator (a bone that
+        // never moves, the same on every unit, is stuck in the resting pose)
+        return string.Join("\n", Units.Values.Where(u => u.HasPieces && u.Bones != null && u.Archetype.Contains(a.Length > 2 ? a[2] : "", StringComparison.Ordinal)).Select(BonesNow));
       case "budget":
         return $"textures: {BattleBudget.Measure()}; cap {(Cfg.MaxTextureMB.Value > 0 ? Cfg.MaxTextureMB.Value + " MB" : "none")}; {BattleBudget.Process()}";
       case "perf":
@@ -1904,6 +1925,16 @@ internal static class BattleUnits
     }
   }
 
+  static string BonesNow(BattleUnit u)
+  {
+    var anim = u.Model.GetComponentsInChildren<Animator>(true).FirstOrDefault(x => x != null && x.avatar != null);
+    var at = u.Recipe == null ? Array.Empty<string>() : Needed(u.Recipe).Select(n => !u.Bones!.TryGetValue(n, out var t) || t == null || t.WasCollected ? n + " -"
+      : n + " " + V(u.Model.InverseTransformPoint(t.position)) + " under " + (t.parent != null ? t.parent.name : "-")).ToArray();
+    return $"{u.Entity} {u.Inst.Descriptor?.Identifier}: {string.Join("; ", at)}; animator {(anim == null ? "none" : $"{anim.gameObject.name} on {anim.enabled} {anim.cullingMode} whole {anim.hasTransformHierarchy} ready {anim.isInitialized} bound {anim.hasBoundPlayables} speed {anim.speed:0.##}")}, LOD {u.Lod}, {(u.Vis ? "shown" : "hidden")}";
+  }
+
+  static string V(Vector3 v) => FormattableString.Invariant($"({v.x:0.000}, {v.y:0.000}, {v.z:0.000})");
+
   static string Status()
   {
     var frames = Math.Max(1, _frames);
@@ -1912,7 +1943,7 @@ internal static class BattleUnits
       + $"perf over {_frames} frames ({_frameTime:F1} s, {1000f * _frameTime / frames:F2} ms a frame, {frames / Math.Max(0.001f, _frameTime):F1} fps): "
       + $"ours {(_tickMs + _lateMs + _hookMs) / frames:F3} ms a frame (update {_tickMs / frames:F3}, late {_lateMs / frames:F3}, hooks {_hookMs / frames:F3} over {_hooks} calls), worst update {_maxFrameMs:F2} ms\n"
       + $"pieces drawn: {Units.Values.Sum(u => u.Pieces.Count(p => p.Alive && p.R.enabled))} of {Units.Values.Sum(u => u.Pieces.Count)} on {_withPieces} unit(s); "
-      + $"bones brought out on {_exposed} model(s) ({ExposeMode}, {_exposeMs:F0} ms): {_exposeNote}\n"
+      + $"bones brought out on {_exposed} model(s) ({ExposeMode}, {_exposeMs:F0} ms), {_rooted} root bone(s) put back: {_exposeNote}\n"
       + $"textures: {BattleBudget.Measure()} (cap {(Cfg.MaxTextureMB.Value > 0 ? Cfg.MaxTextureMB.Value + " MB" : "none")})\n"
       + BattleSource.Describe() + "\n" + BattleKinds.Describe() + "\n" + BattleHide.Describe() + "\nbakes seen: " + BattleKinds.DescribeSeen();
   }

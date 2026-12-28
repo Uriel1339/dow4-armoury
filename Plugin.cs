@@ -39,7 +39,7 @@ namespace DoW4.Armoury;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.armoury";
-  public const string Version = "0.5.2";
+  public const string Version = "0.5.3";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -340,6 +340,10 @@ internal static class Bridge
         var part = Hide.PartOf(a[1]);
         return part < 0 ? "no body part " + a[1] : Hide.Apply(model, part) + "; centre " + V(Hide.CentreOf("bridge", model));
       }
+      case "bindat":
+        // bindat <bone>: where that bone is on the model's own mesh at rest, and in the pose on show
+        return string.Join("\n", (Mounts.Model ?? throw new InvalidOperationException("no Painter model on show")).GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.sharedMesh != null).SelectMany(r =>
+          r.bones.Select((b, i) => (b, i)).Where(x => x.b != null && x.b.name == a[1]).Select(x => $"{r.sharedMesh.name}: rest {(Vector3)r.sharedMesh.bindposes[x.i].inverse.GetColumn(3)}, now {Mounts.Model!.InverseTransformPoint(x.b.position)}")));
       case "showparts":
         Hide.Reset();
         return "hidden parts back";
