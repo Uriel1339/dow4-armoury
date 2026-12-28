@@ -39,6 +39,12 @@ internal sealed class BattleKind
   public bool Leftovers;
   /// <summary>The recipe's bindposes as a short text (meshes are shared per pack, bindposes and level).</summary>
   public string Binds = "";
+  /// <summary>When it was baked (0: not), and its textures after Shrink.</summary>
+  public float BakedAt;
+  public List<RenderTexture>? Small;
+  /// <summary>The asset ids of the unit's LOD0 paint data, one per mesh entry: Freehand keeps a piece's paint under them
+  /// (PieceParts.PaintUnits).</summary>
+  public string[] UnitIds = Array.Empty<string>();
 }
 
 /// <summary>What battle bakes of one model data name ("spm_intercessor_LOD3") hand on to our bakes and hide copies
@@ -236,6 +242,157 @@ internal static class BattleKinds
       if (m.IdTex != null)
       {
         yield return m.IdTex;
+      }
+      foreach (var t in k.Small ?? new List<RenderTexture>())
+      {
+        yield return t;
+      }
+    }
+    foreach (var old in Retired)
+    {
+      foreach (var t in old.Textures)
+      {
+        yield return t;
+      }
+    }
+  }
+
+  sealed class Old
+  {
+    public float At;
+    public List<Texture> Textures = new();
+    public Action Free = () => { };
+  }
+
+  static readonly List<Old> Retired = new();
+  internal static int Shrunk;
+
+  /// <summary>Textures already replaced still wait to be let go of: what is held is about to fall.</summary>
+  internal static bool Freeing => Retired.Count > 0;
+
+  /// <summary>Painted pieces' textures at most this wide once memory gets short.</summary>
+  const int SmallSize = 1024;
+
+  /// <summary>
+  /// Memory getting short (Dec 27: past [Battle] MaxTextureMB every unit lost its pieces, about nine painted 2048 pads):
+  /// each piece painted a while ago gets its three maps at 1024 and lets go of everything only its bake needed, about
+  /// 112 MB down to 16. What it had goes three seconds later: nothing draws with it by then.
+  /// </summary>
+  internal static void Shrink()
+  {
+    var now = Time.unscaledTime;
+    foreach (var k in All.Values)
+    {
+      var m = k.M;
+      if (k.Small != null || k.Mats == null || k.CheckAt > 0 || k.BakedAt <= 0f || now - k.BakedAt < 2f || m.Rt == null || m.Look == null || m.Look.WasCollected)
+      {
+        continue;
+      }
+      var small = new List<RenderTexture>();
+      try
+      {
+        var set = new List<(string Name, RenderTexture Tex)>();
+        foreach (var prop in TexProps)
+        {
+          if (!m.Look.HasProperty(prop) || m.Look.GetTexture(prop)?.TryCast<RenderTexture>() is not { } big)
+          {
+            continue;
+          }
+          int w = Math.Min(SmallSize, big.width), h = Math.Min(SmallSize, big.height);
+          var rt = new RenderTexture(w, h, 0, big.graphicsFormat)
+          {
+            name = $"Armoury_small_{k.Pack.Id}{prop}", useMipMap = true, autoGenerateMips = false, filterMode = big.filterMode, anisoLevel = big.anisoLevel, wrapMode = big.wrapMode,
+          };
+          rt.Create();
+          small.Add(rt);
+          Graphics.Blit(big, rt);
+          rt.GenerateMips();
+          set.Add((prop, rt));
+        }
+        if (set.Count == 0)
+        {
+          continue;
+        }
+        foreach (var (name, tex) in set)
+        {
+          m.Look.SetTexture(name, tex);
+        }
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogWarning($"Armoury: battle: smaller textures for {k.Pack.Id}: {e.Message}");
+        foreach (var t in small)
+        {
+          Object.Destroy(t);
+        }
+        k.BakedAt = 0f;
+        continue;
+      }
+      Cutout.Sync(m);
+      Object? pos = m.PosRt, id = m.IdTex, data = m.Data;
+      var (bake, baker) = (m.Rt, m.Baker);
+      var old = new Old { At = now + 3f };
+      var texs = bake._textures;
+      for (var i = 0; texs != null && i < texs.Length; i++)
+      {
+        if (texs[i] is { } t)
+        {
+          old.Textures.Add(t);
+        }
+      }
+      old.Textures.AddRange(new Texture?[] { m.PosRt, m.IdTex }.Where(t => t != null).Select(t => t!));
+      old.Free = () =>
+      {
+        bake.Dispose();
+        baker?.Dispose();
+        foreach (var o in new[] { pos, id, data })
+        {
+          if (o != null && !o.WasCollected)
+          {
+            Object.Destroy(o);
+          }
+        }
+      };
+      Retired.Add(old);
+      if (m.Data != null)
+      {
+        PosMaps.Remove(m.Data.Pointer);
+        m.Owned.Remove(m.Data);
+      }
+      if (m.PosRt != null)
+      {
+        m.Owned.Remove(m.PosRt);
+      }
+      if (m.IdTex != null)
+      {
+        m.Owned.Remove(m.IdTex);
+      }
+      m.Rt = null;
+      m.Baker = null;
+      m.Data = null;
+      m.PosRt = null;
+      m.IdTex = null!;
+      m.Owned.AddRange(small);
+      k.Small = small;
+      // another array: units drawn with an effect's material take the new maps at their next look
+      k.Mats = (Material[])k.Mats.Clone();
+      Shrunk++;
+    }
+  }
+
+  /// <summary>What Shrink replaced goes when its time has come (all: the battle is over).</summary>
+  internal static void FreeOld(bool all = false)
+  {
+    foreach (var old in Retired.Where(x => all || Time.unscaledTime >= x.At).ToList())
+    {
+      Retired.Remove(old);
+      try
+      {
+        old.Free();
+      }
+      catch (Exception e)
+      {
+        Plugin.Logger.LogWarning("Armoury: battle: letting go of a bake: " + e.Message);
       }
     }
   }
@@ -640,10 +797,12 @@ internal static class BattleKinds
       // render targets (three maps with mip levels), position map and part map: about 28 bytes a texel of the pack's size
       if (!BattleBudget.Allow((long)k.Pack.Size * k.Pack.Size * 28, "a piece bake", out var over))
       {
-        k.Note = "not baked: " + over;
-        k.Failed = true;
-        BattleUnits.Overload(over);
-        return true;
+        // The others made smaller; this piece is painted once there is room (its units keep their own part until then).
+        Shrink();
+        Scrap(k);
+        k.Note = "waiting: " + over;
+        k.NextTry = Time.unscaledTime + 3.5f;
+        return false;
       }
       var data = ScriptableObject.CreateInstance(Il2CppType.Of<ArmyPainterModelData>()).Cast<ArmyPainterModelData>();
       data.name = "Armoury_" + k.Pack.Id;
@@ -691,6 +850,7 @@ internal static class BattleKinds
         k.Mats[i] = mats[i];
       }
       k.BakeMs = clock.Elapsed.TotalMilliseconds;
+      k.BakedAt = Time.unscaledTime;
       Bakes++;
       BakeMs += k.BakeMs;
       k.Note = $"baked with {m.Baker._stack?.Count ?? 0} modifiers in {k.BakeMs:F1} ms";
@@ -757,11 +917,31 @@ internal static class BattleKinds
     return k;
   }
 
+  /// <summary>Cards whose shader the game unloaded after their bake are repaired (Cutout.Heal).</summary>
+  internal static void HealCards()
+  {
+    foreach (var k in All.Values)
+    {
+      if (k.Mats == null || k.M?.CutMat == null || k.M.Look == null)
+      {
+        continue;
+      }
+      var n = Cutout.Healed;
+      Cutout.Sync(k.M);
+      if (n != Cutout.Healed && global::DoW4.Armoury.Bake.Mips)
+      {
+        Mips(k.M.Look);
+      }
+    }
+  }
+
   /// <summary>What a bake made goes, so the kind can be baked again.</summary>
   static void Scrap(BattleKind k)
   {
     var m = k.M;
     k.Mats = null;
+    k.Small = null;
+    k.BakedAt = 0f;
     if (m.Data != null && !m.Data.WasCollected)
     {
       PosMaps.Remove(m.Data.Pointer);
@@ -781,8 +961,19 @@ internal static class BattleKinds
     m.PosRt = null;
   }
 
-  /// <summary>The scheme's modifier list for a slot, as our own list (DoW4 Painter Freehand's marker layer left out: the
-  /// piece has no Freehand paint of its own).</summary>
+  static bool? _freehandPaints;
+
+  /// <summary>DoW4 Painter Freehand draws a piece's own paint in battle bakes (0.10.1; an older one would look for the
+  /// unit's paint): it then gets its marker layer.</summary>
+  static bool FreehandPaints => _freehandPaints ??= AppDomain.CurrentDomain.GetAssemblies()
+    .Any(a => a.GetName().Name == "DoW4Painter.Freehand" && a.GetType("DoW4Painter.Freehand.Pieces", false)?.GetField("PaintsInBattle", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static) != null);
+
+  /// <summary>The asset ids of the unit whose piece bakes with this model data (PieceParts.PaintUnits).</summary>
+  internal static string[] UnitIdsOf(IntPtr data) =>
+    All.Values.FirstOrDefault(k => k.M?.Data != null && k.M.Data.Pointer == data)?.UnitIds ?? Array.Empty<string>();
+
+  /// <summary>The scheme's modifier list for a slot, as our own list (DoW4 Painter Freehand's marker layer only for a
+  /// Freehand that paints pieces in battle).</summary>
   static Il2CppSystem.Collections.Generic.List<IModelTextureModifier<ArmyPainterModelBaker>> Stack(ModelSchemeID slot)
   {
     var list = new Il2CppSystem.Collections.Generic.List<IModelTextureModifier<ArmyPainterModelBaker>>();
@@ -797,7 +988,7 @@ internal static class BattleKinds
     {
       var e = all[i];
       var pattern = e?.Cast<Il2CppSystem.Object>()?.TryCast<ArmyPainterBrushLayer>()?.pattern;
-      if (e != null && (pattern == null || !pattern.StartsWith("dow4fh|", StringComparison.Ordinal)))
+      if (e != null && (pattern == null || !pattern.StartsWith("dow4fh|", StringComparison.Ordinal) || FreehandPaints))
       {
         list.Add(e);
       }
@@ -880,6 +1071,7 @@ internal static class BattleKinds
   /// <summary>Everything the battle made goes (the battle ended, or battle pieces went off).</summary>
   internal static void Clear()
   {
+    FreeOld(true);
     foreach (var k in All.Values)
     {
       Scrap(k);

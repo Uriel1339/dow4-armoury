@@ -39,7 +39,7 @@ namespace DoW4.Armoury;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.armoury";
-  public const string Version = "0.5.0";
+  public const string Version = "0.5.1";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -111,7 +111,7 @@ internal sealed class Settings
     Multiplayer = c.Bind("Multiplayer", "Armoury", false, "At your own risk: pieces in battles from a private lobby too, on your screen only (other players see stock models; public and ranked games always do). Needs [Battle] Pieces on. Also a tick box in the game's Settings, Game, Multiplayer & Co-op.");
     BattlePieces = c.Bind("Battle", "Pieces", true, "Your Armoury pieces on units in single-player battles (skirmish, campaign, Last Stand), as the Painter shows them. Open the Painter on a unit once after changing its pieces. Off: battles show stock models.");
     MaxUnits = c.Bind("Battle", "MaxUnits", 200, "Most units with pieces in one battle; the rest stay stock. 0: no limit.");
-    MaxTextureMB = c.Bind("Battle", "MaxTextureMB", 1024, "Most graphics memory (MB) the battle pieces' own textures may hold (piece bakes, position and part maps, part mask copies). Past it, battle pieces go off for the rest of that battle and the BepInEx log says why. 0: no limit.");
+    MaxTextureMB = c.Bind("Battle", "MaxTextureMB", 1024, "Most graphics memory (MB) the battle pieces' own textures may hold (piece bakes, position and part maps, part mask copies). Near it, painted pieces go to 1024 textures, and new ones wait for room. 0: no limit.");
     PaintData = c.Bind("Battle", "PaintData", PaintDataFrom.Load, "Where battle pieces get a unit's paint data from. Load: the Armoury loads it itself once the battle runs. Seen: kept from the game's own bakes while the battle loads (the older way, for comparing).");
     Bridge = c.Bind("Dev", "Bridge", false, new ConfigDescription("For testing: run commands from BepInEx/config/DoW4.Armoury/dev-cmd.txt.", null, "Advanced"));
   }
@@ -457,7 +457,7 @@ internal static class Bridge
             Cutout.Restore = a[++i] == "on";
           }
         }
-        return $"cutout mode {Cutout.Mode}, restore {(Cutout.Restore ? "on" : "off")}; {Cutout.Note}";
+        return $"cutout mode {Cutout.Mode}, restore {(Cutout.Restore ? "on" : "off")}; healed {Cutout.Healed}; {Cutout.Note}";
       case "selbake":
         // selbake on|off: the Painter's selection layer in piece bakes (off by default since Dec 20)
         Bake.WithSelection = a.Length > 1 && a[1] == "on";

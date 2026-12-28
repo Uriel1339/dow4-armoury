@@ -16,7 +16,7 @@ namespace DoW4.Armoury;
 /// </summary>
 public static class PieceParts
 {
-  public const int ApiVersion = 4;
+  public const int ApiVersion = 5;
 
   /// <summary>ApiVersion 4: the pieces of the scheme and unit on show are on and painted (true when the Armoury is off,
   /// the Painter is closed or no unit is on show). After a scheme change it is false until the Armoury has followed
@@ -48,6 +48,11 @@ public static class PieceParts
   /// <summary>ApiVersion 4: the copy that kept this mesh is gone. Destroyed once nothing keeps it and the Armoury no longer
   /// uses it.</summary>
   public static void Release(Mesh mesh) => Lease.Release(mesh);
+
+  /// <summary>ApiVersion 5 (Dec 27, for Freehand): while a battle bakes a piece, the asset ids of its unit's own LOD0 paint
+  /// data (the Painter's baker ids), by the pointer of the bake's model data; empty for any other bake. Freehand keeps a
+  /// piece's paint under the first of the unit's ids.</summary>
+  public static string[] PaintUnits(IntPtr modelData) => BattleKinds.UnitIdsOf(modelData);
 
   /// <summary>ApiVersion 3 (Dec 16, for Freehand: a click outside the picked piece lets go of it): the panel's "Freehand:
   /// this piece only" goes off. The Painter's own part selection is the Painter's to clear.</summary>

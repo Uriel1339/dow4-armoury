@@ -223,6 +223,12 @@ internal static class BattleUnits
     if (now >= _nextBudget)
     {
       _nextBudget = now + 2f;
+      BattleKinds.HealCards();
+      if (BattleBudget.Short())
+      {
+        BattleKinds.Shrink();
+      }
+      BattleKinds.FreeOld();
       if (BattleBudget.Check() is { Length: > 0 } over)
       {
         Overload(over);
@@ -1335,6 +1341,7 @@ internal static class BattleUnits
   static void BakeKind(BattleUnit u, BattleKind k)
   {
     var entries = u.Ctrl?._entries;
+    k.UnitIds = entries == null ? Array.Empty<string>() : entries.Select(BattleSource.FirstId).Where(x => x != "").Distinct().ToArray();
     if (BattleSource.On)
     {
       var e = entries != null && u.BodyIndex >= 0 && u.BodyIndex < entries.Length ? entries[u.BodyIndex] : null;

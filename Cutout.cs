@@ -50,18 +50,25 @@ internal static class Cutout
 
   static Material? _template;
 
+  const string DeadShader = "Hidden/InternalErrorShader";
+
+  /// <summary>Whether the material still has its shader. The game unloads the Painter scene's shaders when a battle loads:
+  /// the materials stay and draw purple (Dec 27 in game: Painter first, then a battle, purple crests and fur).</summary>
+  static bool Alive(Material? m) => m != null && !m.WasCollected && m.shader is { } s && s != null && s.name != DeadShader && s.isSupported;
+
   /// <summary>The loaded game material the cards copy (null when none is loaded).</summary>
   internal static Material? Template()
   {
-    if (_template != null && !_template.WasCollected)
+    if (Alive(_template))
     {
       return _template;
     }
+    _template = null;
     var all = Resources.FindObjectsOfTypeAll(Il2CppType.Of<Material>());
     var mats = new List<Material>();
     foreach (var o in all)
     {
-      if (o.TryCast<Material>() is { } mat && mat.shader != null && !mat.name.StartsWith("Armoury_"))
+      if (o.TryCast<Material>() is { } mat && Alive(mat) && !mat.name.StartsWith("Armoury_"))
       {
         mats.Add(mat);
       }
@@ -90,6 +97,50 @@ internal static class Cutout
       return;
     }
     var mat = new Material(t) { name = "Armoury_" + m.Pack.Id + "_cards" };
+    Fill(m, mat);
+    m.Owned.Add(mat);
+    m.CutMat = mat;
+  }
+
+  static float _nextSearch;
+
+  /// <summary>Cards whose shader the game unloaded get a living one, in the same material, so everything that draws with
+  /// it is right again: the template's, or the piece's own (whole cards) while no template is loaded. True when it
+  /// changed the material.</summary>
+  internal static bool Heal(Mounted m)
+  {
+    if (m.CutMat == null || m.CutMat.WasCollected || Alive(m.CutMat) || Time.unscaledTime < _nextSearch)
+    {
+      return false;
+    }
+    var from = Template();
+    if (from == null)
+    {
+      _nextSearch = Time.unscaledTime + 5f;
+      from = m.Renderer != null ? m.Renderer.sharedMaterial : null;
+      if (!Alive(from))
+      {
+        return false;
+      }
+    }
+    m.CutMat.shader = from!.shader;
+    m.CutMat.CopyPropertiesFromMaterial(from);
+    m.CutMat.shaderKeywords = from.shaderKeywords;
+    m.CutMat.renderQueue = from.renderQueue;
+    if (_template != null)
+    {
+      Fill(m, m.CutMat);
+    }
+    Healed++;
+    return true;
+  }
+
+  /// <summary>How many times cards got a new shader this session (dev bridge "cutout").</summary>
+  internal static int Healed;
+
+  /// <summary>The cards' own values over the template's.</summary>
+  static void Fill(Mounted m, Material mat)
+  {
     void F(string n, float v)
     {
       if (mat.HasProperty(n))
@@ -138,8 +189,6 @@ internal static class Cutout
     F("_Emission_Intensity", 0f);
     F("_Global_Influence", 0f);
     F("_Enable_Army_Colors", 0f);
-    m.Owned.Add(mat);
-    m.CutMat = mat;
   }
 
   static readonly (string Ours, string[] Theirs)[] Maps =
@@ -157,6 +206,11 @@ internal static class Cutout
     if (m.CutMat == null || m.CutMat.WasCollected || main == null)
     {
       return;
+    }
+    if (Heal(m))
+    {
+      // the new template may read the alpha from the base colour map
+      RestoreAlpha(m, main);
     }
     foreach (var (ours, theirs) in Maps)
     {

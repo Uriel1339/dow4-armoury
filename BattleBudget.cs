@@ -27,7 +27,7 @@ internal static class BattleBudget
     public int PieceMeshes;
 
     public override string ToString() =>
-      $"{Textures} texture(s) {Mb(Bytes)} MB (piece bakes of {Kinds} kind(s) {Mb(KindBytes)} MB, {MaskCopies} part mask copies {Mb(MaskBytes)} MB), "
+      $"{Textures} texture(s) {Mb(Bytes)} MB ({BattleKinds.Shrunk} piece(s) made smaller; piece bakes of {Kinds} kind(s) {Mb(KindBytes)} MB, {MaskCopies} part mask copies {Mb(MaskBytes)} MB), "
       + $"{CpuMasks} part mask(s) read back {Mb(CpuMaskBytes)} MB of main memory, {MeshCopies} hide mesh copies, {PieceMeshes} piece mesh(es)";
   }
 
@@ -113,6 +113,9 @@ internal static class BattleBudget
     return false;
   }
 
+  /// <summary>Three quarters of the cap are held: painted pieces go to smaller textures (BattleKinds.Shrink).</summary>
+  internal static bool Short() => Cap != long.MaxValue && Measure().Bytes > Cap / 4 * 3;
+
   /// <summary>The game process's memory (working set and private bytes), for the battle log lines.</summary>
   internal static string Process()
   {
@@ -146,7 +149,7 @@ internal static class BattleBudget
       _loggedStep = step;
       Plugin.Logger.LogInfo($"Armoury: battle textures now: {c}; {Process()}");
     }
-    return c.Bytes > Cap
+    return c.Bytes > Cap && !BattleKinds.Freeing
       ? $"the battle pieces' textures ({Mb(c.Bytes)} MB) are over [Battle] MaxTextureMB ({Plugin.Cfg.MaxTextureMB.Value} MB)"
       : "";
   }

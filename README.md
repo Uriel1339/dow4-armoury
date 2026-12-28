@@ -115,8 +115,8 @@ next session.
 Settings (`BepInEx\config\com.dow4painter.armoury.cfg`): `[General] Enabled`, `[Panel] Left` and `Bottom`,
 `[Battle] Pieces` (on: your pieces in battle; off: stock models), `[Battle] MaxUnits` (200; units past it stay stock until there
 is room),
-`[Battle] MaxTextureMB` (1024; graphics memory the battle pieces' own textures may hold, past it the battle's pieces go
-off and the BepInEx log says why), `[Battle] PaintData` (Load; Seen is the older way, for comparing),
+`[Battle] MaxTextureMB` (1024; graphics memory the battle pieces' own textures may hold; close to it the mod makes them
+smaller, and new pieces wait for room), `[Battle] PaintData` (Load; Seen is the older way, for comparing),
 `[Multiplayer] Armoury` (off).
 `[Dev] Bridge` (off) runs test commands from `BepInEx\config\DoW4.Armoury\dev-cmd.txt`; it is for development only.
 

@@ -519,11 +519,13 @@ internal static class BattleRecipes
     }
     // A model the Painter has no variant for (the Assault Intercessor sergeant's chainsword): what the unit's troopers, or its
     // sergeants, wear when they all wear the same.
-    if (variant == "" && model != "" && !units.ContainsKey(archetype))
+    // Differently dressed ones: the one whose name is nearest (a weapon bought in battle puts another model there, Dec 27:
+    // "all modifications reverted to vanilla").
+    if (variant == "" && !unknown && model != "" && !units.ContainsKey(archetype))
     {
       var role = units.Where(kv => kv.Key.StartsWith(archetype + "|", StringComparison.Ordinal) && kv.Value.Count > 0
         && Picks.IsSergeant(kv.Key) == Picks.IsSergeant(model)).ToList();
-      if (role.Count > 0 && role.Select(kv => string.Join(",", kv.Value.Select(p => p.Pack).OrderBy(x => x, StringComparer.Ordinal))).Distinct().Count() == 1)
+      if (role.Count > 0)
       {
         variant = role.Select(kv => kv.Key[(archetype.Length + 1)..]).OrderByDescending(v => SamePrefix(v, model)).ThenBy(v => v, StringComparer.Ordinal).First();
         unknown = false;
@@ -554,6 +556,12 @@ internal static class BattleRecipes
       return twin;
     }
     var old = candidates.Where(r => r.Source == source).OrderByDescending(r => r.When, StringComparer.Ordinal).FirstOrDefault();
+    if (Assemble(key, source, sig, list, candidates, scheme, archetype, variant) is { } made
+      && (made.Pieces.Count == list.Count || old == null || made.Pieces.Count > old.Pieces.Count(p => list.Any(x => x.Pack == p.Pack))))
+    {
+      why = $"recipe put together for {sourceKey} from the unit's other models ({made.Pieces.Count} of {list.Count} pieces)";
+      return made;
+    }
     if (old != null)
     {
       var picked = list.Select(p => p.Pack).ToHashSet();
@@ -566,6 +574,38 @@ internal static class BattleRecipes
     }
     why = $"no recipe for {source} yet: open the Painter on {archetype} with this scheme once";
     return null;
+  }
+
+  /// <summary>A model whose set of pieces the Painter hasn't shown yet (a weapon variant dressed with Whole unit or
+  /// Troopers): each piece as the unit's other models wear it (their bones are the same), first the ones with the very same
+  /// pick (place, turn, size), then the newest. Null when none of them has any of the pieces.</summary>
+  static Recipe? Assemble(string key, string source, string sig, List<Pick> list, List<Recipe> candidates, string scheme, string archetype, string variant)
+  {
+    var pieces = new List<RecipePiece>();
+    var when = "";
+    var sergeant = Picks.IsSergeant(variant);
+    foreach (var p in list)
+    {
+      if (pieces.Any(x => x.Pack == p.Pack))
+      {
+        continue;
+      }
+      var text = JsonSerializer.Serialize(p);
+      var from = candidates.Where(r => r.V == Recipe.Now && r.Pieces.Any(x => x.Pack == p.Pack))
+        .OrderByDescending(r => r.Sig.Contains(text, StringComparison.Ordinal))
+        .ThenByDescending(r => Picks.IsSergeant(r.Variant) == sergeant)
+        .ThenByDescending(r => r.When, StringComparer.Ordinal).FirstOrDefault();
+      if (from == null)
+      {
+        continue;
+      }
+      pieces.AddRange(from.Pieces.Where(x => x.Pack == p.Pack));
+      when = string.CompareOrdinal(from.When, when) > 0 ? from.When : when;
+    }
+    return pieces.Count == 0 ? null : new Recipe
+    {
+      V = Recipe.Now, Key = key, Source = source, Sig = sig, Scheme = scheme, Archetype = archetype, Variant = variant, When = when, Pieces = pieces,
+    };
   }
 
   static int SamePrefix(string a, string b)

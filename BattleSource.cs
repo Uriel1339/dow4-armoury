@@ -131,6 +131,9 @@ internal static class BattleSource
     return best;
   }
 
+  /// <summary>The asset id of the entry's finest paint data (the one the Painter shows), "" without one.</summary>
+  internal static string FirstId(ModelLODMeshEntry? e) => Reference(e, 0)?.AssetGUID ?? "";
+
   /// <summary>Does the entry name any paint data?</summary>
   internal static bool Has(ModelLODMeshEntry? e) => Reference(e, 0) != null;
 
