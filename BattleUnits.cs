@@ -549,6 +549,11 @@ internal static class BattleUnits
       return;
     }
     u.Model = model;
+    if (Others.InBattle(u.Entity))
+    {
+      u.Why = "another mod draws this army";
+      return;
+    }
     var schemeId = inst.SchemeID;
     var d = inst.Descriptor;
     u.Archetype = UnitTypes.Of(d?.ArchetypeIdentifier is { Length: > 0 } a ? a : schemeId?.Archetype ?? "", d?.Identifier, model.name);

@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>DoW4.Armoury</AssemblyName>
     <RootNamespace>DoW4.Armoury</RootNamespace>
-    <Version>0.5.1</Version>
+    <Version>0.5.2</Version>
     <Product>DoW4 Armoury</Product>
   </PropertyGroup>
 
@@ -18,6 +18,8 @@
     <Reference Include="KingArt.KaosClient.Public"><HintPath>$(Interop)\KingArt.KaosClient.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.Kaos.DoW.ClientApi.Public"><HintPath>$(Interop)\KingArt.Kaos.DoW.ClientApi.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.Input.Public"><HintPath>$(Interop)\KingArt.Input.Public.dll</HintPath><Private>false</Private></Reference>
+    <!-- Which battle slot a unit belongs to (Others: armies another mod draws). -->
+    <Reference Include="Dow4.Entities"><HintPath>$(Interop)\Dow4.Entities.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 
   <ItemGroup>

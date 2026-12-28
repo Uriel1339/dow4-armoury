@@ -438,6 +438,11 @@ internal static class Panel
     {
       Wrap(_body, _problem, Gold);
     }
+    if (Others.InPainter())
+    {
+      Wrap(_body, "Another mod draws this army's models, so the Armoury's pieces don't go on them.", Muted);
+      return;
+    }
     // Dec 20 (Dan: "if you are going to add a toggle, add it separately"): the Chaplain's hood and (same day) his back
     // wing, the Company Master's wings, chest emblem and cloak, a row each.
     foreach (var toggle in Picks.Archetype() != "" ? GameParts.TogglesOn(Picks.Archetype()) : Enumerable.Empty<GameParts.Toggle>())
@@ -458,6 +463,7 @@ internal static class Panel
       return;
     }
     ReachRow();
+    OnNow();
     if (_query != "")
     {
       Found(ids);
@@ -677,6 +683,70 @@ internal static class Panel
       var who = Picks.Reach switch { Picks.Scope.Troopers => "trooper", Picks.Scope.Sergeants => "sergeant", _ => "" };
       Wrap(_body!, $"Pieces put on or taken off here, and the controls below, also change the {n} other {who}{(who == "" ? "model" : "")}{(n == 1 ? "" : "s")} of this unit.", Gold);
     }
+  }
+
+  const int OnNowRows = 8;
+
+  /// <summary>
+  /// Dec 28 (Dan: "can we get the option to remove what we've added? once you switch a helmet u cannot go back"): what is
+  /// on, right under the scope, each piece with its own Remove, and one button back to the game's own gear. Remove used to
+  /// sit at the panel's end, for the picked piece only.
+  /// </summary>
+  static void OnNow()
+  {
+    var (here, others) = Picks.Dressed();
+    if (!here && others == 0)
+    {
+      return;
+    }
+    // the head under an open helmet goes with it, the toggles have rows of their own
+    var on = Picks.OnShow.Where(kv => kv.Value.Under == null && !GameParts.IsToggle(kv.Key)).Select(kv => kv.Key).ToList();
+    if (on.Count > 0)
+    {
+      Label(Row(_body!, 18), "On this model", 13, Muted);
+    }
+    foreach (var id in on.Take(OnNowRows))
+    {
+      var piece = id;
+      var row = Row(_body!, 26);
+      var (_, name) = Btn(row, Picks.Meta(piece).Name, () =>
+      {
+        _selected = piece;
+        Fill();
+      }, 0, true, "On " + piece);
+      name.alignment = TextAlignmentOptions.MidlineLeft;
+      name.fontStyle = FontStyles.Normal;
+      name.color = piece == _selected ? Gold : TextColor;
+      Btn(row, "Remove", () => Toggle(piece, true), 80, true, "Off " + piece);
+    }
+    if (on.Count > OnNowRows)
+    {
+      Wrap(_body!, $"and {on.Count - OnNowRows} more, marked in their groups.", Muted);
+    }
+    var who = Picks.Reach switch
+    {
+      Picks.Scope.Troopers => " (all troopers)",
+      Picks.Scope.Sergeants => " (all sergeants)",
+      Picks.Scope.Unit => " (whole unit)",
+      _ => "",
+    };
+    Btn(Row(_body!, 30), "Back to standard gear" + who, () =>
+    {
+      _problem = "";
+      _waiting = "";
+      try
+      {
+        var n = Picks.Standard();
+        Picks.LastSwap = $"Standard gear on {n} model{(n == 1 ? "" : "s")}. Ctrl+Z brings the pieces back.";
+      }
+      catch (Exception e)
+      {
+        Problem("standard gear", e);
+      }
+      _selected = "";
+      PaintOnly = "";
+      Fill();
+    }, 0, true, "Standard gear").Label.color = Gold;
   }
 
   /// <summary>A group's or sub-group's row: + / - and its name, and how many pieces it has (or how many are on).</summary>

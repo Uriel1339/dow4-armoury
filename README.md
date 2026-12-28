@@ -93,6 +93,12 @@ key lights missed them), and a painted piece's wear map takes the value proporti
 paint from, so the scheme's dirt and wear layers cover it as they cover the unit (`WearMatch` in Bake.cs: edge wear
 by the piece's edges, dirt and grime by its ambient occlusion).
 
+"On this model" (0.5.2) lists the pieces that are on, each with its own Remove, and "Back to standard gear" takes
+every piece and toggle off the models the choice above reaches. Ctrl+Z brings them back.
+
+Armies whose models another mod draws over the game's units (narfman0's DoW4 Factions) get no
+pieces, in the Painter or in battle (`Others.cs`).
+
 Ctrl+Z takes back the last change to the pieces, Ctrl+Y or Ctrl+Shift+Z brings it back (0.4.9, `PieceUndo.cs`): put on,
 taken off, moved, turned, sized and coloured pieces of the scheme on show, 60 steps. Only pieces: when
 the scheme's paint changed last, the keys go to the game's own undo as before. Choosing another scheme starts over.

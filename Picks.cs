@@ -298,6 +298,10 @@ internal static class Picks
   /// on the model (Fits no longer filters; Mounts.Add puts such a piece at the hip to move and size by hand).</summary>
   internal static string[] Available()
   {
+    if (Others.InPainter())
+    {
+      return Array.Empty<string>();
+    }
     var archetype = Archetype();
     var own = Listed()
       .Where(id => !GameParts.Owns(id) && !Panel.Hidden.Contains(id) && Allowed(id, archetype));
@@ -458,7 +462,7 @@ internal static class Picks
   {
     var model = Mounts.Model;
     var archetype = Archetype();
-    if (model == null || archetype == "")
+    if (model == null || archetype == "" || Others.InPainter())
     {
       return true;
     }
@@ -820,6 +824,24 @@ internal static class Picks
     {
       return false;
     }
+    if (Others.InPainter())
+    {
+      // another mod's model stands there: the last unit's pieces come off (its picks stay saved)
+      if (Key == "")
+      {
+        return false;
+      }
+      foreach (var m in Mounts.List.ToArray())
+      {
+        Mounts.Remove(m);
+      }
+      OnShow.Clear();
+      Pending.Clear();
+      Kept.Clear();
+      Key = "";
+      _model = IntPtr.Zero;
+      return true;
+    }
     var variant = Variant();
     var key = SchemeId() + "|" + archetype + (variant != "" ? "|" + variant : "");
     if (key == Key && model.Pointer == _model)
@@ -1039,6 +1061,51 @@ internal static class Picks
       SpreadOff(packId);
     }
     Save();
+  }
+
+  /// <summary>How many models a click on "Back to standard gear" would change: the one on show and those the scope
+  /// reaches, counted when they wear a piece.</summary>
+  internal static (bool Here, int Others) Dressed() =>
+    (OnShow.Count > 0 || Pending.Count > 0, Reached().Count(k => Shown(k)?.Any(p => !Panel.Hidden.Contains(p.Pack)) == true));
+
+  /// <summary>
+  /// Dec 28 (Dan and DblArchangel: "can we get the option to remove what we've added? once you switch a helmet u cannot go
+  /// back"): every piece and built-in toggle off the model on show and the models the scope reaches: the game's own gear.
+  /// Picks held back by this version (Kept) stay in the file. Ctrl+Z brings it all back (PieceUndo, or the Painter's
+  /// shared history).
+  /// </summary>
+  internal static int Standard()
+  {
+    var (here, _) = Dressed();
+    var n = here ? 1 : 0;
+    foreach (var m in Mounts.List.ToArray())
+    {
+      Mounts.Remove(m);
+    }
+    OnShow.Clear();
+    Pending.Clear();
+    foreach (var key in Reached())
+    {
+      if (Shown(key) is not { } shown || shown.All(p => Panel.Hidden.Contains(p.Pack)))
+      {
+        continue;
+      }
+      var kept = shown.Where(p => Panel.Hidden.Contains(p.Pack)).Select(p => p.Copy()).ToList();
+      if (kept.Count == 0 && !All.ContainsKey(UnitOf(key)))
+      {
+        All.Remove(key);
+      }
+      else
+      {
+        // an empty list of its own: the unit type's older picks don't come back on it
+        All[key] = kept;
+      }
+      n++;
+    }
+    LastSwap = "";
+    Save();
+    Plugin.Logger.LogInfo($"Armoury: standard gear on {n} model(s) of {UnitOf(Key)} ({Reach})");
+    return n;
   }
 
   /// <summary>What the last PutOn took off and why (the panel's note), "" none.</summary>
