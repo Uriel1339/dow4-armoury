@@ -1878,6 +1878,17 @@ internal static class BattleUnits
         return BattleKinds.Describe();
       case "hide":
         return BattleHide.Describe();
+      case "why":
+        // battle why [text]: how the body and its pieces are lit and drawn, and every shader value that differs
+        return Why(a.Length > 2 ? a[2] : "");
+      case "try":
+        return Try(a.Length > 2 ? a[2] : "");
+      case "save":
+        return BattleKinds.Save(Units.Values.Where(u => u.HasPieces && u.Body != null).GroupBy(u => u.Archetype + "-body" + u.Lod).Select(g => (g.Key, (Material?)g.First().Body!.sharedMaterial)));
+      case "look":
+        // battle look [text]: the pieces' maps level by level, and the bodies they sit on
+        return BattleKinds.Look(Units.Values.Where(u => u.HasPieces && u.Body != null && u.Archetype.Contains(a.Length > 2 ? a[2] : "", StringComparison.Ordinal))
+          .GroupBy(u => u.Archetype + " LOD " + u.Lod).Select(g => (g.Key + " body", g.First().Body!.sharedMaterial)));
       case "on":
       case "off":
         Cfg.BattlePieces.Value = sub == "on";
@@ -1923,6 +1934,131 @@ internal static class BattleUnits
       default:
         return "battle [status|units [n]|probe [name]|recipes|kinds|hide|budget|on|off|reset|perf|expose [expose|deopt|off]|puton <id>|takeoff <id>]";
     }
+  }
+
+  static string Why(string filter)
+  {
+    var u = Units.Values.FirstOrDefault(x => x.HasPieces && x.Body != null && x.Archetype.Contains(filter, StringComparison.Ordinal));
+    if (u == null)
+    {
+      return "no unit with pieces";
+    }
+    string R(string who, Renderer r, Mesh? m)
+    {
+      var smr = r.TryCast<SkinnedMeshRenderer>();
+      return $"{who}: {r.name} layer {r.gameObject.layer} light layers {r.renderingLayerMask} probes {r.lightProbeUsage}/{r.reflectionProbeUsage} anchor {r.probeAnchor?.name} shadows {r.shadowCastingMode}/{r.receiveShadows} block {r.HasPropertyBlock()} static {r.staticShadowCaster} motion {r.motionVectorGenerationMode} "
+        + $"root {smr?.rootBone?.name} quality {smr?.quality} bounds {r.bounds.center.ToString()} {r.bounds.size.ToString()} mesh {m?.name} attributes {(m == null ? "" : string.Join(" ", Enumerable.Range(0, 14).Where(i => m.HasVertexAttribute((UnityEngine.Rendering.VertexAttribute)i)).Select(i => ((UnityEngine.Rendering.VertexAttribute)i).ToString())))}";
+    }
+    var o = new List<string> { R("body", u.Body!, BattleHide.MeshOf(u.Body!)) };
+    o.AddRange(u.Model.GetComponentsInChildren<Renderer>(true).Select(r => $"  on the model: {r.name} {r.GetIl2CppType().Name} on {r.enabled} active {r.gameObject.activeInHierarchy} off {r.forceRenderingOff} shadows {r.shadowCastingMode} mesh {BattleHide.MeshOf(r)?.name} {r.sharedMaterial?.name}"));
+    var bm = u.Body!.sharedMaterial;
+    var blk = new MaterialPropertyBlock();
+    u.Body.GetPropertyBlock(blk);
+    foreach (var p in u.Pieces.Where(p => p.Alive))
+    {
+      o.Add(R("piece", p.R, p.Mesh));
+      var pm = p.R.sharedMaterial;
+      var sh = pm.shader;
+      for (var i = 0; i < sh.GetPropertyCount(); i++)
+      {
+        var id = sh.GetPropertyNameId(i);
+        var n = sh.GetPropertyName(i);
+        var kind = sh.GetPropertyType(i);
+        string Of(Material x) => !x.HasProperty(id) ? "-" : kind == UnityEngine.Rendering.ShaderPropertyType.Texture ? x.GetTexture(id)?.name ?? "none"
+          : kind is UnityEngine.Rendering.ShaderPropertyType.Color or UnityEngine.Rendering.ShaderPropertyType.Vector ? x.GetVector(id).ToString() : x.GetFloat(id).ToString("0.###");
+        string a = Of(pm), b = Of(bm);
+        if (a != b)
+        {
+          o.Add($"  {n}: piece {a}, body {b}");
+        }
+        if (kind is not UnityEngine.Rendering.ShaderPropertyType.Texture && blk.HasProperty(id))
+        {
+          o.Add($"  body's block sets {n}: {(kind is UnityEngine.Rendering.ShaderPropertyType.Color or UnityEngine.Rendering.ShaderPropertyType.Vector ? blk.GetVector(id).ToString() : blk.GetFloat(id).ToString("0.###"))}");
+        }
+      }
+      o.Add($"  keywords piece [{string.Join(" ", pm.shaderKeywords)}] body [{string.Join(" ", bm.shaderKeywords)}] queue {pm.renderQueue}/{bm.renderQueue}");
+    }
+    return string.Join("\n", o);
+  }
+
+  static string Try(string what)
+  {
+    var n = 0;
+    foreach (var u in Units.Values.Where(x => x.HasPieces && x.Body != null))
+    {
+      foreach (var p in u.Pieces.Where(p => p.Alive))
+      {
+        n++;
+        switch (what)
+        {
+          case "body":
+            var m = new Material(u.Body!.sharedMaterial);
+            foreach (var id in MapIds)
+            {
+              m.SetTexture(id, p.K.Mats![0].GetTexture(id));
+            }
+            p.R.sharedMaterial = m;
+            break;
+          case "nonormal":
+            p.R.sharedMaterial.SetTexture("_NormalMap", null);
+            break;
+          case "nomask":
+            p.R.sharedMaterial.SetTexture("_MaskMap", null);
+            break;
+          case "normals":
+            p.Mesh!.RecalculateNormals();
+            break;
+          case "tangents":
+            p.Mesh!.RecalculateTangents();
+            break;
+          case "bodynocast":
+            u.Body!.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            break;
+          case "bodycast":
+            u.Body!.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            break;
+          case "bodyoff":
+            u.Body!.forceRenderingOff = true;
+            break;
+          case "bodyon":
+            u.Body!.forceRenderingOff = false;
+            break;
+          case "plainmask":
+            var pt = new Texture2D(4, 4, TextureFormat.RGBA32, false, true);
+            pt.SetPixels32((Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<Color32>)Enumerable.Repeat(new Color32(0, 255, 0, 80), 16).ToArray());
+            pt.Apply();
+            p.R.sharedMaterial.SetTexture("_MaskMap", pt);
+            break;
+          case "bodymesh":
+            // the piece drawn with the body's own mesh and material: is anything drawn by this renderer lit?
+            break;
+          case "flip":
+            Vector3[] ns = p.Mesh!.normals;
+            for (var i = 0; i < ns.Length; i++)
+            {
+              ns[i] = -ns[i];
+            }
+            p.Mesh.normals = ns;
+            break;
+          case "noshadow":
+            p.R.receiveShadows = false;
+            break;
+          case "nocast":
+            p.R.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            break;
+          case "mirror":
+            Mirror(u, p);
+            break;
+          case "block":
+            var b = new MaterialPropertyBlock();
+            u.Body!.GetPropertyBlock(b);
+            OwnMaps(p, b);
+            p.R.SetPropertyBlock(b);
+            break;
+        }
+      }
+    }
+    return $"{what} on {n} piece(s)";
   }
 
   static string BonesNow(BattleUnit u)

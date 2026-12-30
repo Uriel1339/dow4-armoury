@@ -461,9 +461,8 @@ internal static class WearMatch
   }
 
   /// <summary>The unit's wear map histograms per (part, material type) pair, read when the model data changed.</summary>
-  static bool Load(ArmyPainterModelBakerScope src)
+  static bool Load(ArmyPainterModelData? md)
   {
-    var md = src._modelData;
     var id = md?._regionMaskTexture;
     var fx = md?._effectMaskTexture;
     if (md == null || id == null || fx == null)
@@ -520,11 +519,70 @@ internal static class WearMatch
     return n;
   }
 
+  /// <summary>Dec 29 (SW.RC: helmets that don't match on the Eliminator, Eradicator, Captain, Chief Librarian, Company Master...): the colour
+  /// was right, the dirt wasn't. Those units have a few grimy texels of painted metal on the head part (a collar, a mask), and the whole
+  /// helmet got their dirt. A part dirtier than the unit's armour plates by this much (0 to 255, dirt and grime together) no longer counts:
+  /// the plates give the wear. "armour": always the plates, "part": always the part (as before).</summary>
+  internal static string From = "auto";
+  internal static float DirtMore = 20f;
+
+  /// <summary>Mean of the dirt and grime channels (G and B).</summary>
+  static float Dirt(int[] hist)
+  {
+    double sum = 0, n = 0;
+    for (var v = 0; v < 256; v++)
+    {
+      sum += v * ((double)hist[256 + v] + hist[512 + v]);
+      n += hist[256 + v] + hist[512 + v];
+    }
+    return n == 0 ? 0 : (float)(sum / n);
+  }
+
+  static readonly string[] PlateNames = { "torso", "chest", "arm", "leg", "shoulder", "foot", "backpack" };
+
+  /// <summary>The wear of the unit's armour plates of a material type: torso, arms, legs, feet, shoulders and backpack together (all parts
+  /// that have the type when none of those does); null when too little.</summary>
+  static int[]? Plates(int k)
+  {
+    foreach (var named in new[] { true, false })
+    {
+      int[]? sum = null;
+      foreach (var (key, hist) in Unit)
+      {
+        if (key % 32 != k || named && !PlateNames.Any(n => PartNumbers.BodyName(key / 32).Contains(n, StringComparison.OrdinalIgnoreCase)))
+        {
+          continue;
+        }
+        sum ??= new int[1024];
+        for (var i = 0; i < sum.Length; i++)
+        {
+          sum[i] += hist[i];
+        }
+      }
+      if (sum != null && Count(sum) >= _min)
+      {
+        return sum;
+      }
+    }
+    return null;
+  }
+
+  /// <summary>Dev bridge "wearstats": per painted metal every part's texels and dirt, and the plates' together.</summary>
+  internal static string Stats(string[] names) => string.Join("\n", Unit.Where(u => u.Key % 32 < names.Length && names[u.Key % 32].StartsWith("painted_metal", StringComparison.Ordinal))
+    .GroupBy(u => u.Key % 32).OrderBy(g => g.Key).Select(g => $"{names[g.Key]}: plates {(Plates(g.Key) is { } p ? $"{Count(p)} dirt {Dirt(p):0}" : "none")};"
+      + string.Join("", g.OrderBy(u => u.Key).Select(u => $" {PartNumbers.BodyName(u.Key / 32)} {Count(u.Value)}/{Dirt(u.Value):0}"))));
+
   /// <summary>The unit pair a material's histogram comes from: the pair it takes its paint from, else the part under
   /// the piece, else the unit's biggest pair of that material type (a piece painted on its own number).</summary>
   static int[]? Source(Mounted m, int k)
   {
     var b = k < m.BodyOf.Length ? m.BodyOf[k] : -1;
+    var name = k < m.TypeNames.Length ? m.TypeNames[k] : "";
+    var plates = name.StartsWith("painted_metal", StringComparison.Ordinal) && From != "part" ? Plates(k) : null;
+    if (plates != null && (From == "armour" || b >= 0 && Unit.TryGetValue(b * 32 + k, out var its) && Count(its) >= _min && Dirt(its) > Dirt(plates) + DirtMore))
+    {
+      return plates;
+    }
     if (b >= 0 && Unit.TryGetValue(b * 32 + k, out var h) && Count(h) >= _min)
     {
       return h;
@@ -564,8 +622,56 @@ internal static class WearMatch
 
   /// <summary>The piece's wear map matched to the unit (a new texture for the mount to own); null when off, a game part,
   /// or nothing matched.</summary>
-  internal static Texture2D? For(Mounted m, ArmyPainterModelBakerScope src)
+  internal static Texture2D? For(Mounted m, ArmyPainterModelBakerScope src) => For(m, src._modelData, null);
+
+  /// <summary>A unit histogram as 256 evenly spread values per channel: small enough for the recipe, close enough to match by.</summary>
+  static byte[] Spread(int[] hist)
   {
+    var res = new byte[1024];
+    for (var c = 0; c < 4; c++)
+    {
+      double total = 0, below = 0;
+      for (var v = 0; v < 256; v++)
+      {
+        total += hist[c * 256 + v];
+      }
+      var u = 0;
+      for (var i = 0; i < 256; i++)
+      {
+        while (u < 255 && (below + hist[c * 256 + u]) / total < (i + 0.5) / 256)
+        {
+          below += hist[c * 256 + u];
+          u++;
+        }
+        res[c * 256 + i] = (byte)u;
+      }
+    }
+    return res;
+  }
+
+  static int[]? Gather(string text)
+  {
+    var px = Convert.FromBase64String(text);
+    if (px.Length != 1024)
+    {
+      return null;
+    }
+    var hist = new int[1024];
+    for (var i = 0; i < 1024; i++)
+    {
+      hist[i / 256 * 256 + px[i]]++;
+    }
+    return hist;
+  }
+
+  /// <summary>md: the unit's model data. kept: the unit's wear per material as the Painter wrote it down (battles, Dec 29: they painted
+  /// with the piece's own wear map, which buried helmets in dirt); null: read from md.</summary>
+  internal static Texture2D? For(Mounted m, ArmyPainterModelData? md, Dictionary<string, string>? kept)
+  {
+    if (kept == null)
+    {
+      m.Wear = null;
+    }
     var p = m.Pack;
     if (!Mounts.LookFix || GameParts.Owns(p.Id) || p.FxBytes.Length != p.Size * p.Size * 4 || p.Mat.Length != p.Size * p.Size)
     {
@@ -573,7 +679,7 @@ internal static class WearMatch
     }
     try
     {
-      if (!Load(src))
+      if (kept == null && !Load(md))
       {
         return null;
       }
@@ -593,9 +699,13 @@ internal static class WearMatch
         var name = p.Materials[j];
         var asName = m.Remap != null && m.Remap.TryGetValue(name, out var to) ? to : name;
         var k = Array.IndexOf(m.TypeNames, asName);
-        if (k < 0 || Source(m, k) is not { } unit)
+        if (k < 0 || (kept == null ? Source(m, k) : kept.TryGetValue(asName, out var text) ? Gather(text) : null) is not { } unit)
         {
           continue;
+        }
+        if (kept == null)
+        {
+          (m.Wear ??= new Dictionary<string, string>())[asName] = Convert.ToBase64String(Spread(unit));
         }
         Array.Clear(mine, 0, mine.Length);
         texels.Clear();

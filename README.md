@@ -82,11 +82,12 @@ show, click it again to pick it for the controls (move, turn, size, mirror, colo
 groups with a piece for the unit on show are listed. Picks are kept per scheme and unit type in
 `BepInEx\config\DoW4.Armoury\picks.json`.
 
-"Apply clicks to" (0.4.6) picks which models of the unit a click changes: This model (the default: the variant
-on show), Troopers, Sergeants or Whole unit (Troopers and Sergeants show when the unit has both). Putting a piece on,
+"Apply clicks to" (0.4.6) picks which models of the unit a click changes: This model (the variant
+on show), Troopers, Sergeants or Whole unit (the default since 0.5.4; Troopers and Sergeants show when the unit has both). Putting a piece on,
 taking it off and the controls then go to every model in that choice; a piece that takes the place of another one
 there takes it off. "Copy this piece as it is" puts the picked piece, with its place, size and colours, on the other
-models of the choice. The choice goes back to This model when another unit type is shown.
+models of the choice. Another unit type starts with Whole unit again, or with This model when its models
+already wear different pieces or the player picked This model last.
 
 Pieces are lit like the unit (0.4.6: its renderer's rendering layers and light probes; before, the Painter's
 key lights missed them), and a painted piece's wear map takes the value proportions of the unit part it takes its

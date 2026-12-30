@@ -35,7 +35,7 @@ internal static class PartNumbers
     return used;
   }
 
-  static string BodyName(int p)
+  internal static string BodyName(int p)
   {
     var names = Mounts.Scene?._archetype?.BodyPartMapping;
     return names != null && p >= 0 && p < names.Length ? names[p] ?? "" : "";
@@ -178,6 +178,64 @@ internal static class PartNumbers
     }
     var notBase = with.FirstOrDefault(x => !BodyName(x).Equals("base", StringComparison.OrdinalIgnoreCase), -1);
     return notBase >= 0 ? notBase : with[0];
+  }
+
+  /// <summary>The colour each pair ends up with before wear and edge light: the last layer over it that has no channel of its own.</summary>
+  internal static Dictionary<int, Color> Colours(Il2CppSystem.Collections.Generic.List<KingArt.Rendering.DecalBaker.IModelTextureModifier<ArmyPainterModelBaker>>? stack)
+  {
+    var res = new Dictionary<int, Color>();
+    for (var i = 0; stack != null && i < stack.Count; i++)
+    {
+      var layer = stack[i]?.Cast<Il2CppSystem.Object>()?.TryCast<ArmyPainterBrushLayer>();
+      if (layer == null || (int)layer.effectMask.channels != 0)
+      {
+        continue;
+      }
+      var regs = layer._regions;
+      for (var r = 0; regs != null && r < regs.Count; r++)
+      {
+        res[regs[r].x * 32 + regs[r].y] = layer.color;
+      }
+    }
+    return res;
+  }
+
+  /// <summary>The Basic colour (its identifier) the game gives each pair of the unit type on show.</summary>
+  internal static Dictionary<int, string> BasicOf()
+  {
+    var res = new Dictionary<int, string>();
+    var vm = PainterHooks.Painter;
+    var data = vm?._workingScheme ?? vm?.SelectedPreset?.SchemeData;
+    var arch = Mounts.Scene?._archetype?.Identifier ?? "";
+    if (data == null || arch == "" || !data.TryGetArchetypeData(arch, out var ad) || ad?.BaseMaterialTargets is not { } targets)
+    {
+      return res;
+    }
+    for (var i = 0; i < targets.Count; i++)
+    {
+      if (targets[i]?.MaterialTargets is not { } list)
+      {
+        continue;
+      }
+      for (var j = 0; j < list.Count; j++)
+      {
+        res[list[j].x * 32 + list[j].y] = targets[i].AssignedMaterialIdentifier ?? "";
+      }
+    }
+    return res;
+  }
+
+  internal static string ArmourBridge()
+  {
+    var colours = Colours(Mounts.Scene?._modelTextureModifiers);
+    var basic = BasicOf();
+    var names = Mounts.TypeNames();
+    var o = new List<string>();
+    foreach (var g in colours.Where(kv => names.Length > kv.Key % 32 && names[kv.Key % 32].StartsWith("painted_metal", StringComparison.Ordinal)).OrderBy(kv => kv.Key % 32).ThenBy(kv => kv.Key / 32).GroupBy(kv => kv.Key % 32))
+    {
+      o.Add(names[g.Key] + ": " + string.Join(" ", g.Select(kv => $"{kv.Key / 32}{BodyName(kv.Key / 32)}=#{ColorUtility.ToHtmlStringRGB(kv.Value)}/{(basic.TryGetValue(kv.Key, out var b) ? b : "-")}")));
+    }
+    return string.Join("\n", o);
   }
 
   internal static readonly string[] Cloths = { "cloth_1", "cloth_2" };

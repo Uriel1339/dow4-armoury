@@ -107,6 +107,8 @@ internal sealed class Mounted
   /// <summary>The unit's body part under the piece (PartNumbers.NativeUnder); -2 not looked for yet, -1 none.</summary>
   public int Native = -2;
   public string NativeHow = "";
+  /// <summary>The unit's wear each material was matched to (WearMatch), for the battle recipe.</summary>
+  public Dictionary<string, string>? Wear;
   /// <summary>What its "hides" rule hid, and how "conform" bent it (dev bridge, info).</summary>
   public string HideNote = "", ConformNote = "";
   /// <summary>The mesh as bent to the armour (Conform; null: the pack's own), and a count that goes up each time it is
@@ -316,6 +318,14 @@ internal static class Mounts
       var k = Array.IndexOf(names, m);
       return k >= 0 && k < lookup.Length && lookup[k] == 0;
     }).ToArray();
+  }
+
+  /// <summary>The materials the player can give one of the scheme's colours: the ones the scheme doesn't paint, and the
+  /// piece's own zones (Dec 29, a player: the scar on the White Scars helmet stayed grey whatever the scheme).</summary>
+  internal static string[] Colourable(Pack pack)
+  {
+    var names = TypeNames();
+    return Unpainted(pack).Concat(pack.OwnMaterials.Where(m => pack.Materials.Contains(m) && Array.IndexOf(names, m) >= 0)).Distinct().ToArray();
   }
 
   internal static string Add(Pack pack, string mountName, string paintAs = "")
@@ -1344,7 +1354,7 @@ internal static class Mounts
     var m = new Mounted { Pack = pack, MountName = mountName, Bone = bone, Model = model, TypeNames = names, PaintAs = paintAs };
     Making = m;
     Step = "building its mesh";
-    var remap = paintAs != "" ? Paints.Split(paintAs, Unpainted(pack)) : new Dictionary<string, string>();
+    var remap = paintAs != "" ? Paints.Split(paintAs, paintAs.Contains('=') ? Colourable(pack) : Unpainted(pack)) : new Dictionary<string, string>();
     // Cloth the player left on "auto" takes a layer of the scheme (Andreas, Dec 16): PartNumbers.LinkCloth.
     PartNumbers.LinkCloth(m, remap);
     // Dec 23: a material type the unit's army doesn't have (a droid head's painted metal on a Necron) takes the nearest

@@ -61,7 +61,7 @@ internal sealed class BakeInputs
   public Material? Source;
   public Action<ArmyPainterModelData>? Apply;
   /// <summary>The name's part mask copy (BattleKinds.MaskRts: not owned here, never released by a bake).</summary>
-  public RenderTexture? MaskCopy;
+  public Texture? MaskCopy;
   public float LastSeen;
 
   internal void Drop()
@@ -161,11 +161,11 @@ internal static class BattleKinds
   /// <summary>Part mask copies by model data name: made once (at that name's first bake that wants one), never drawn into
   /// again, released on the main thread after the hide build read it back (MaskRead) or at "battle reset". A null value:
   /// refused or already read, so none is made again.</summary>
-  static readonly Dictionary<string, RenderTexture?> MaskRts = new();
+  static readonly Dictionary<string, Texture?> MaskRts = new();
 
   /// <summary>The name's part mask copy, drawn by the bake's own command buffer, when the unit type's pieces hide parts
   /// and its mask isn't read back yet; the one made before when there is one.</summary>
-  static RenderTexture? MaskCopy(string name, ArmyPainterModelData md, UnityEngine.Rendering.CommandBuffer? cmd)
+  static Texture? MaskCopy(string name, ArmyPainterModelData md, UnityEngine.Rendering.CommandBuffer? cmd)
   {
     if (MaskRts.TryGetValue(name, out var have))
     {
@@ -180,10 +180,11 @@ internal static class BattleKinds
       MaskRts[name] = null;
       return null;
     }
-    var rt = new RenderTexture(mask.width, mask.height, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear) { name = name + "_armoury_mask", filterMode = FilterMode.Point };
+    // A plain copy (Dec 29): a blit here takes the bake's render targets away and the unit loses its paint.
+    var rt = new Texture2D(mask.width, mask.height, mask.graphicsFormat, UnityEngine.Experimental.Rendering.TextureCreationFlags.None) { name = name + "_armoury_mask", filterMode = FilterMode.Point };
     KeptAssets.Keep(rt);
-    rt.Create();
-    cmd.Blit(mask, rt);
+    rt.Apply(false, true);
+    cmd.CopyTexture(mask, 0, 0, rt, 0, 0);
     MaskRts[name] = rt;
     return rt;
   }
@@ -194,7 +195,6 @@ internal static class BattleKinds
   {
     if (MaskRts.TryGetValue(name, out var rt) && rt != null && !rt.WasCollected)
     {
-      rt.Release();
       Object.Destroy(rt);
     }
     MaskRts[name] = null;
@@ -791,6 +791,11 @@ internal static class BattleKinds
       Cutout.Make(m);
       Cutout.Sync(m);
       (m.FxTex, m.NuvTex) = k.Pack.SurfaceMaps();
+      if (WearMatch.For(m, src.Data != null && !src.Data.WasCollected ? src.Data : null, k.R.Wear) is { } matched)
+      {
+        m.FxTex = matched;
+        m.Owned.Add(matched);
+      }
       var (id, lookup) = k.Pack.IdMap(names, body32, m.Remap);
       m.IdTex = id;
       m.Owned.Add(id);
@@ -1056,6 +1061,80 @@ internal static class BattleKinds
     bake.RecalculateBounds();
   }
 
+  /// <summary>Dev "battle look": each painted kind's shader, switches and maps with their average per mip level (a level made
+  /// before the paint was drawn stays dark), next to the units' own material.</summary>
+  internal static string Look(IEnumerable<(string Name, Material? Mat)> bodies)
+  {
+    var o = new List<string>();
+    foreach (var k in All.Values.Where(x => x.Mats != null && x.M.Look != null))
+    {
+      o.Add($"{k.Pack.Id} on {k.SlotText} baked {Time.unscaledTime - k.BakedAt:F0} s ago{(k.Small != null ? ", small" : "")}: " + LookOf(k.M.Look));
+    }
+    o.AddRange(bodies.Where(b => b.Mat != null).Select(b => $"{b.Name}: " + LookOf(b.Mat!)));
+    return string.Join("\n", o);
+  }
+
+  /// <summary>Dev "battle save": the painted kinds' maps, and those of the bodies under them, as PNGs next to the settings.</summary>
+  internal static string Save(IEnumerable<(string Name, Material? Mat)> bodies)
+  {
+    var o = new List<string>();
+    foreach (var (who, mat) in All.Values.Where(x => x.Mats != null && x.M.Look != null).Select(x => (x.Pack.Id, (Material?)x.M.Look)).Concat(bodies))
+    {
+      foreach (var n in TexProps)
+      {
+        if (mat == null || mat.GetTexture(n) is not { } t)
+        {
+          continue;
+        }
+        var px = WearMatch.Read(t, t.width, t.height, n == "_BaseColorMap");
+        var tex = new Texture2D(t.width, t.height, TextureFormat.RGBA32, false, true);
+        tex.SetPixels32((Il2CppStructArray<Color32>)px);
+        tex.Apply();
+        var path = Path.Combine(BepInEx.Paths.ConfigPath, "DoW4.Armoury", $"battle-{who}{n}.png");
+        File.WriteAllBytes(path, ImageConversion.EncodeToPNG(tex));
+        Object.Destroy(tex);
+        o.Add(path);
+      }
+    }
+    return string.Join("\n", o);
+  }
+
+  static string LookOf(Material mat)
+  {
+    var o = $"{mat.name}, {mat.shader?.name}, [{string.Join(" ", mat.shaderKeywords)}]";
+    foreach (var n in TexProps)
+    {
+      if (!mat.HasProperty(n) || mat.GetTexture(n) is not { } tex)
+      {
+        o += $"\n  {n}: none";
+        continue;
+      }
+      o += $"\n  {n}: {tex.name} {tex.width}x{tex.height} {tex.graphicsFormat} mips {tex.mipmapCount}:";
+      for (var level = 0; level < tex.mipmapCount; level += 2)
+      {
+        var ask = UnityEngine.Rendering.AsyncGPUReadback.Request(tex, level, TextureFormat.RGBA32);
+        ask.WaitForCompletion();
+        if (ask.hasError)
+        {
+          o += $" {level}: error";
+          continue;
+        }
+        byte[] px = ask.GetData<byte>().ToArray();
+        var sum = new long[4];
+        for (var i = 0; i + 3 < px.Length; i += 4)
+        {
+          for (var c = 0; c < 4; c++)
+          {
+            sum[c] += px[i + c];
+          }
+        }
+        var count = Math.Max(1, px.Length / 4);
+        o += $" {level}: {string.Join("/", sum.Select(x => x / count))}";
+      }
+    }
+    return o;
+  }
+
   static void Mips(Material mat)
   {
     foreach (var n in new[] { "_BaseColorMap", "_MaskMap", "_NormalMap" })
@@ -1112,7 +1191,6 @@ internal static class BattleKinds
     {
       if (rt != null && !rt.WasCollected)
       {
-        rt.Release();
         Object.Destroy(rt);
       }
     }

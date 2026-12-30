@@ -654,13 +654,37 @@ internal static class Picks
   /// Dec 24 (SW.RC: a helmet for an Intercessor squad took nine picks, one per model): where putting a piece on, taking
   /// it off, moving, turning, sizing, mirroring, placing and colouring it go. The model on show always; with Troopers,
   /// Sergeants or Whole unit also the unit's other variants of that kind (the Painter's sub models; a sergeant's has
-  /// "sgt" in its name, e.g. spm_intercessorsgt_boltrifle_None_6), each in its own picks list. Back to This model when
-  /// another unit type comes on show.
+  /// "sgt" in its name, e.g. spm_intercessorsgt_boltrifle_None_6), each in its own picks list.
+  /// Dec 29 (players: "only three of five Intercessors get the helmet"): Whole unit is the default, set again when another
+  /// unit type comes on show (FirstReach).
   /// </summary>
   internal enum Scope { Model, Troopers, Sergeants, Unit }
 
-  internal static Scope Reach = Scope.Model;
+  internal static Scope Reach = Scope.Unit;
   static string _reachUnit = "";
+  /// <summary>The player clicked This model last: the next units start with it too (until the game closes).</summary>
+  static bool _oneByOne;
+
+  /// <summary>The panel's scope buttons.</summary>
+  internal static void Choose(Scope scope)
+  {
+    Reach = scope;
+    _oneByOne = scope == Scope.Model;
+  }
+
+  /// <summary>The scope a unit starts with: Whole unit; This model when the player works model by model or the unit's
+  /// models already wear different pieces (one click would put them all alike).</summary>
+  static Scope FirstReach()
+  {
+    if (_oneByOne)
+    {
+      return Scope.Model;
+    }
+    var unit = UnitOf(Key);
+    string Worn(string key) => string.Join(",", (Shown(key) ?? new List<Pick>()).Select(p => p.Pack).Where(p => !Panel.Hidden.Contains(p)).OrderBy(p => p, StringComparer.Ordinal));
+    var keys = Variants().Select(v => unit + "|" + v).Concat(All.Keys.Where(k => k.StartsWith(unit + "|", StringComparison.Ordinal))).Distinct();
+    return keys.Select(Worn).Distinct().Count() > 1 ? Scope.Model : Scope.Unit;
+  }
 
   static readonly System.Text.RegularExpressions.Regex SergeantName = new("sgt(_|$)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
 
@@ -852,9 +876,9 @@ internal static class Picks
     _model = model.Pointer;
     if (UnitOf(key) != _reachUnit)
     {
-      // another unit type (or scheme): bulk picks back to the model on show
+      // another unit type (or scheme): the scope starts anew
       _reachUnit = UnitOf(key);
-      Reach = Scope.Model;
+      Reach = FirstReach();
     }
     foreach (var m in Mounts.List.ToArray())
     {

@@ -39,7 +39,7 @@ namespace DoW4.Armoury;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.armoury";
-  public const string Version = "0.5.3";
+  public const string Version = "0.5.4";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -661,6 +661,20 @@ internal static class Bridge
         }
         return $"look fix {(Mounts.LookFix ? "on" : "off")}; " + Bake.All();
       }
+      case "wearstats":
+        return WearMatch.Stats(Mounts.TypeNames());
+      case "wearfrom":
+        // wearfrom auto|armour|part [more]: whose wear a piece takes (put the piece on again)
+        WearMatch.From = a.Length > 1 ? a[1] : "auto";
+        if (a.Length > 2)
+        {
+          WearMatch.DirtMore = F(a, 2);
+        }
+        foreach (var m in Mounts.List.Where(m => m.Alive))
+        {
+          Bake.Release(m);
+        }
+        return $"wear from {WearMatch.From}, more than {WearMatch.DirtMore}\n" + Bake.All();
       case "wearmatch":
       {
         // wearmatch [rgba modes]: how WearMatch matches each wear map channel (m own value, o occlusion, n noise, - as
@@ -689,6 +703,9 @@ internal static class Bridge
         // variants: the unit's variants (sergeants marked), the one on show, the bulk scope and what it reaches
         return $"on show '{Picks.Variant()}', scope {Picks.Reach} reaches {Picks.ReachedCount()}: "
           + string.Join(", ", Picks.Variants().Select(v => v + (Picks.IsSergeant(v) ? " (sgt)" : "")));
+      case "armour":
+        // armour: per painted metal the unit's parts with their base colour and the Basic colour they belong to
+        return PartNumbers.ArmourBridge();
       case "layers":
         return Layers(a.Length > 2 ? new Vector2Int((int)F(a, 1), (int)F(a, 2)) : null);
       case "pickgrid":

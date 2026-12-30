@@ -32,6 +32,8 @@ internal sealed class RecipePiece
   public int[] BodyOf = Array.Empty<int>();
   public Dictionary<string, string>? Remap;
   public int N = -1;
+  /// <summary>The unit's wear per material type (WearMatch.Spread); null: a recipe from before 0.5.4, or a piece that keeps its own.</summary>
+  public Dictionary<string, string>? Wear;
   public HideRecipe? Hide;
   /// <summary>The unit's bones the piece shrinks (part.json "hide_bones").</summary>
   public string[]? Shrink;
@@ -325,7 +327,7 @@ internal static class BattleRecipes
     var p = new RecipePiece
     {
       Pack = m.Pack.Id, Skin = m.Pack.Skin != null, Bare = m.Bare, Types = m.TypeNames, BodyOf = m.BodyOf,
-      Remap = m.Remap != null && m.Remap.Count > 0 ? new Dictionary<string, string>(m.Remap) : null, N = m.N,
+      Remap = m.Remap != null && m.Remap.Count > 0 ? new Dictionary<string, string>(m.Remap) : null, N = m.N, Wear = m.Wear,
     };
     if (m.Pack.Skin == null)
     {

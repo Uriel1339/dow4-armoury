@@ -572,10 +572,13 @@ internal static class Panel
       pl.color = only ? Gold : TextColor;
     }
     var out1 = Mounts.DirOf(m.MountName);
+    // Dec 29 (Nexus): on a shoulder "Out" is the unit's left or right, so Left and Right did the same as Out and In and
+    // nothing moved the piece forward or back.
+    var side = Math.Abs(out1.x) > 0.7f;
     Controls("Move", new (string, Action)[]
     {
-      ("Left", () => Move(m, Vector3.left)),
-      ("Right", () => Move(m, Vector3.right)),
+      (side ? "Front" : "Left", () => Move(m, side ? Vector3.forward : Vector3.left)),
+      (side ? "Back" : "Right", () => Move(m, side ? Vector3.back : Vector3.right)),
       ("Up", () => Move(m, Vector3.up)),
       ("Down", () => Move(m, Vector3.down)),
       ("Out", () => Move(m, out1)),
@@ -619,7 +622,7 @@ internal static class Panel
     }
 
     // One button per material the unit's scheme doesn't paint: its own colour, or one of the scheme's painted colours.
-    var unpainted = Mounts.Unpainted(pack);
+    var unpainted = Mounts.Colourable(pack);
     if (unpainted.Length > 0)
     {
       // Dec 19 (Andreas: the labels went "GLA...", "MET..." with eight materials in one row): three to a row.
@@ -638,7 +641,7 @@ internal static class Panel
         var (_, l) = Btn(colours, $"{Cap(Nice(mat))}: {(cloth && now == "" ? "auto" : ColourLabel(now))}", () => Rebuild(m, m.MountName, Paints.Next(m.PaintAs, mat, unpainted)), 0, true, "Colours " + mat);
         l.color = now == "" ? TextColor : Gold;
       }
-      Wrap(_body, $"This unit's scheme has no colour for {string.Join(", ", unpainted.Select(Nice))}. Click one to try the scheme's painted colours on it, or keep the piece's own."
+      Wrap(_body, $"The scheme doesn't colour these parts of the piece by itself: {string.Join(", ", unpainted.Select(Nice))}. Click one to try the scheme's painted colours on it, or keep the piece's own."
         + string.Concat(m.ClothHow.Select(kv => $" {Cap(Nice(kv.Key))} on auto: {kv.Value}.")), Muted);
     }
   }
@@ -673,7 +676,7 @@ internal static class Panel
       var s = scope;
       Btn(row, label, () =>
       {
-        Picks.Reach = s;
+        Picks.Choose(s);
         Fill();
       }, 0, true, "Scope " + s).Label.color = Picks.Reach == s ? Gold : TextColor;
     }
@@ -681,7 +684,7 @@ internal static class Panel
     {
       var n = Picks.ReachedCount();
       var who = Picks.Reach switch { Picks.Scope.Troopers => "trooper", Picks.Scope.Sergeants => "sergeant", _ => "" };
-      Wrap(_body!, $"Pieces put on or taken off here, and the controls below, also change the {n} other {who}{(who == "" ? "model" : "")}{(n == 1 ? "" : "s")} of this unit.", Gold);
+      Wrap(_body!, $"Pieces put on or taken off here, and the controls below, also change the {n} other {who}{(who == "" ? "model" : "")}{(n == 1 ? "" : "s")} of this unit. Pick This model to change only the one on show.", Gold);
     }
   }
 

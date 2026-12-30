@@ -912,9 +912,10 @@ internal sealed class Pack
     return Materials.Select(m => Array.IndexOf(typeNames, As(m, remap)) is var k and >= 0 ? k : fallback).Where(k => k < 32).Distinct().OrderBy(k => k).ToArray();
   }
 
-  /// <summary>The material types of "own_materials" (the piece's own pair always).</summary>
+  /// <summary>The material types of "own_materials" (the piece's own pair always), but the ones the player gave one of
+  /// the scheme's colours.</summary>
   internal HashSet<int> OwnTypes(string[] typeNames, IReadOnlyDictionary<string, string>? remap) =>
-    OwnMaterials.Select(m => Array.IndexOf(typeNames, As(m, remap))).Where(k => k >= 0 && k < 32).ToHashSet();
+    OwnMaterials.Where(m => As(m, remap) == m).Select(m => Array.IndexOf(typeNames, m)).Where(k => k >= 0 && k < 32).ToHashSet();
 
   /// <summary>The part map (APid) alone, with a body part per material type (step 2: bodyOf[type], PartNumbers.Choose;
   /// a type without one says body part 0), and its region lookup. The mount's own texture.</summary>
