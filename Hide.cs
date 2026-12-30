@@ -995,9 +995,10 @@ internal static class Hide
       var hid = new List<int>[subs];
       var removed = 0;
       var hits = new List<int>(rules.Length);
+      var live = Live(mesh);
       for (var sub = 0; sub < subs; sub++)
       {
-        int[] tri = posed.GetTriangles(sub);
+        int[] tri = live != null ? Triangles(mesh, sub, live) : posed.GetTriangles(sub);
         tris[sub] = tri;
         hid[sub] = new List<int>();
         var keep = new List<int>(tri.Length);
@@ -1168,7 +1169,7 @@ internal static class Hide
         {
           copy = Object.Instantiate(mesh);
           copy.name = mesh.name;
-          Collapse(copy, tris, hid, mesh);
+          Collapse(copy, tris, hid, mesh, live);
           r.sharedMesh = copy;
           Swaps.Add(new Swap { R = r, Before = mesh, After = copy, Hid = hid.Select(h => h.ToList()).ToArray() });
           how = " (graphics card copy)";
@@ -1417,9 +1418,9 @@ internal static class Hide
   /// Rem-Forge trims its own copy): same index count and vertex buffer, so skinning and the submeshes stay as they are.
   /// The posed copy's triangles must match the buffer index for index (else it throws and nothing is written); the
   /// buffer is read back after the write. source: the mesh the copy was made from, whose buffer must be another one.
-  /// Returns the buffer as it was (16 or 32 bit).
+  /// Returns the buffer as it was (16 or 32 bit). live: the source's own triangle list (Live), written into the copy.
   /// </summary>
-  internal static (ushort[]? Short, int[]? Long) Collapse(Mesh target, int[][] tris, List<int>[] hid, Mesh? source)
+  internal static (ushort[]? Short, int[]? Long) Collapse(Mesh target, int[][] tris, List<int>[] hid, Mesh? source, int[]? live = null)
   {
     GraphicsBuffer? buf = null;
     GraphicsBuffer? from = null;
@@ -1468,6 +1469,14 @@ internal static class Hide
           idx[i] = s16[i];
         }
       }
+      if (live != null)
+      {
+        if (live.Length != n)
+        {
+          throw new InvalidDataException($"the source has {live.Length} indices, the copy {n}");
+        }
+        live.CopyTo(idx, 0);
+      }
       for (var sub = 0; sub < tris.Length; sub++)
       {
         var start = (int)target.GetIndexStart(sub);
@@ -1508,6 +1517,76 @@ internal static class Hide
       buf?.Dispose();
       from?.Dispose();
     }
+  }
+
+  /// <summary>
+  /// The triangle list a mesh is drawn with, off the graphics card, for a copy another mod made while the game runs
+  /// (null for the game's own meshes, readable ones and Rem-Forge's). DoW4 Painter's see-through parts sort the
+  /// triangles into submeshes of their own on the graphics card only: the posed copy and a clone still have the game's
+  /// order, so with a helmet on, other parts than the chosen ones turned see-through (Dec 30 release test).
+  /// </summary>
+  internal static int[]? Live(Mesh mesh)
+  {
+    if (mesh.isReadable || mesh.GetInstanceID() > 0 || IsRemForge(mesh))
+    {
+      return null;
+    }
+    GraphicsBuffer? buf = null;
+    try
+    {
+      buf = mesh.GetIndexBuffer();
+      var wide = mesh.indexFormat == IndexFormat.UInt32;
+      if (buf == null || buf.stride != (wide ? 4 : 2))
+      {
+        return null;
+      }
+      var n = buf.count;
+      var idx = new int[n];
+      if (wide)
+      {
+        var a = new Il2CppStructArray<int>(n);
+        buf.GetData(new Il2CppSystem.Array(a.Pointer), 0, 0, n);
+        for (var i = 0; i < n; i++)
+        {
+          idx[i] = a[i];
+        }
+      }
+      else
+      {
+        var a = new Il2CppStructArray<ushort>(n);
+        buf.GetData(new Il2CppSystem.Array(a.Pointer), 0, 0, n);
+        for (var i = 0; i < n; i++)
+        {
+          idx[i] = a[i];
+        }
+      }
+      return idx;
+    }
+    catch (Exception e)
+    {
+      if (Told.Add("live " + e.Message))
+      {
+        Plugin.Logger.LogInfo($"Armoury: {mesh.name}: its triangle list didn't come back ({e.Message})");
+      }
+      return null;
+    }
+    finally
+    {
+      buf?.Dispose();
+    }
+  }
+
+  /// <summary>One submesh of Live's list, as Mesh.GetTriangles gives it.</summary>
+  internal static int[] Triangles(Mesh mesh, int sub, int[] live)
+  {
+    var start = (int)mesh.GetIndexStart(sub);
+    var tri = new int[Math.Max(0, Math.Min((int)mesh.GetIndexCount(sub), live.Length - start))];
+    var bv = (int)mesh.GetBaseVertex(sub);
+    for (var i = 0; i < tri.Length; i++)
+    {
+      tri[i] = live[start + i] + bv;
+    }
+    return tri;
   }
 
   /// <summary>Writes a whole index buffer from idx (through the array given, 16 or 32 bit) and reads it back.</summary>

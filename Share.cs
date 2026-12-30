@@ -41,6 +41,13 @@ internal static class Share
   /// <summary>One of the player's own saved schemes (its save file exists), so its picks can travel with its codes.</summary>
   internal static bool Own(string scheme) => Name.IsMatch(scheme) && File.Exists(Path.Combine(SchemesDir, scheme + ".scheme"));
 
+  /// <summary>The scheme's save file was there before <paramref name="utc"/> (no file yet: no).</summary>
+  internal static bool OlderThan(string scheme, DateTime utc)
+  {
+    var file = Path.Combine(SchemesDir, scheme + ".scheme");
+    return File.Exists(file) && File.GetCreationTimeUtc(file) < utc;
+  }
+
   /// <summary>The game's schemes folder exists (else nothing can be told deleted).</summary>
   internal static bool SchemesFolder => Directory.Exists(SchemesDir);
 

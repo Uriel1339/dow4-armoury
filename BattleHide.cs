@@ -195,9 +195,10 @@ internal static class BattleHide
         int removed = 0, total = 0;
         // which body parts the mesh's triangles are, for the log when next to nothing was hidden
         var parts = new Dictionary<int, int>();
+        var live = Hide.Live(src);
         for (var sub = 0; sub < subs; sub++)
         {
-          int[] tri = posed.GetTriangles(sub);
+          int[] tri = live != null ? Hide.Triangles(src, sub, live) : posed.GetTriangles(sub);
           tris[sub] = tri;
           hid[sub] = new List<int>();
           var by = islands != null ? new int[tri.Length / 3] : null;
@@ -287,7 +288,7 @@ internal static class BattleHide
         copy.name = src.name;
         try
         {
-          Hide.Collapse(copy, tris, hid, src);
+          Hide.Collapse(copy, tris, hid, src, live);
         }
         catch (Exception)
         {

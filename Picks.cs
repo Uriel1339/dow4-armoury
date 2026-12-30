@@ -844,9 +844,48 @@ internal static class Picks
     return n;
   }
 
+  static string _editing = "", _editPicks = "";
+  static DateTime _editSince;
+
+  /// <summary>
+  /// Dec 30: a new copy of a game scheme keeps that scheme's id until its first save ("whitescars", then
+  /// "whitescars_6kyr..."), so pieces put on before the save were stored for the game scheme and gone from the copy
+  /// after it. At that save they move to the copy, and the game scheme wears again what it had when the edit began.
+  /// </summary>
+  static void FirstSave()
+  {
+    var id = SchemeId();
+    if (id == "")
+    {
+      return;
+    }
+    if (_editing != "" && id != _editing && id.StartsWith(_editing + "_", StringComparison.OrdinalIgnoreCase) && !Has(id) && !Share.OlderThan(id, _editSince))
+    {
+      var from = _editing;
+      var worn = Snapshot(from); // Key is still the old scheme's: the pieces on show are in it
+      if (worn != "")
+      {
+        Restore(id, worn);
+        Plugin.Logger.LogInfo($"Armoury: first save of a copy of {from}: its pieces are {id}'s now");
+      }
+      if (worn != _editPicks)
+      {
+        Restore(from, _editPicks);
+      }
+    }
+    var editing = PainterHooks.Painter?.InEditMode == true ? id : "";
+    if (editing != _editing)
+    {
+      _editing = editing;
+      _editSince = DateTime.UtcNow;
+      _editPicks = editing == "" ? "" : Snapshot(editing);
+    }
+  }
+
   /// <summary>Twice a second in the Painter: another unit or scheme puts its own pieces on. True when they changed.</summary>
   internal static bool Follow()
   {
+    FirstSave();
     var model = Mounts.Model;
     var archetype = Archetype();
     if (model == null || archetype == "")
