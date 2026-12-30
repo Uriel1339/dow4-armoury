@@ -32,13 +32,18 @@ internal sealed class Pick
   /// helmet. Null for a piece the player picked (scheme codes carry a head as the player's own).</summary>
   public string? Under { get; set; }
 
+  /// <summary>A shoulder pad's Offset and Turn count from the unit's rest pose (Mounted.Rest, Dec 30). Null on a pad moved
+  /// before that: it stays where the player put it.</summary>
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] // BattleRecipes.Sig: stored battle copies keep their signature
+  public bool? Rest { get; set; }
+
   internal bool Custom => Mount == Mounts.Custom && !string.IsNullOrEmpty(Bone);
 
   /// <summary>A copy of its own (arrays too), for another variant's list (Picks.Spread).</summary>
   internal Pick Copy() => new()
   {
     Pack = Pack, Mount = Mount, Offset = (float[])Offset.Clone(), Turn = (float[])Turn.Clone(), Scale = Scale, PaintAs = PaintAs,
-    Bone = Bone, At = (float[]?)At?.Clone(), Rot = (float[]?)Rot?.Clone(), N = N, Mirror = Mirror, Under = Under,
+    Bone = Bone, At = (float[]?)At?.Clone(), Rot = (float[]?)Rot?.Clone(), N = N, Mirror = Mirror, Under = Under, Rest = Rest,
   };
 }
 
@@ -1015,7 +1020,8 @@ internal static class Picks
     else
     {
       // A "custom" pick without its bone (shouldn't happen) goes on the piece's default mount.
-      how = Mounts.Add(pack, pick.Mount != "" && Mounts.Known(pick.Mount) ? pick.Mount : pack.Mount, pick.PaintAs);
+      how = Mounts.Add(pack, pick.Mount != "" && Mounts.Known(pick.Mount) ? pick.Mount : pack.Mount, pick.PaintAs,
+        pick.Rest == true || V(pick.Offset) == Vector3.zero && V(pick.Turn) == Vector3.zero);
     }
     var m = Mounts.List.Last();
     m.Offset = V(pick.Offset);
@@ -1387,6 +1393,7 @@ internal static class Picks
       pick.Mount = m.MountName;
       pick.Offset = new[] { m.Offset.x, m.Offset.y, m.Offset.z };
       pick.Turn = new[] { m.Turn.x, m.Turn.y, m.Turn.z };
+      pick.Rest = m.Rest ? true : null;
       pick.Scale = m.Scale;
       pick.Mirror = m.Mirror ? true : null;
       pick.PaintAs = m.PaintAs;
@@ -1430,6 +1437,7 @@ internal static class Picks
       // Another place: the move and turn made for the old one don't fit it.
       pick.Offset = new float[] { 0, 0, 0 };
       pick.Turn = new float[] { 0, 0, 0 };
+      pick.Rest = null;
     }
     if (mount != Mounts.Custom)
     {

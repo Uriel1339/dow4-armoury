@@ -191,6 +191,10 @@ internal static class Share
           }
           Vec(w, "o", p.Offset, 4);
           Vec(w, "t", p.Turn, 2);
+          if (p.Rest == true)
+          {
+            w.WriteNumber("f", 1);
+          }
           if (Math.Abs(p.Scale - 1f) > 1e-4f)
           {
             w.WriteNumber("s", Math.Round(p.Scale, 4));
@@ -278,6 +282,7 @@ internal static class Share
           Rot = custom ? Vec(e, "r", 360f) : null,
           Offset = Vec(e, "o", 0.5f),
           Turn = Vec(e, "t", 360f),
+          Rest = !custom && Num(e, "f", 0) == 1f ? true : null,
           Scale = Math.Clamp(Num(e, "s", 1f), 0.3f, 3f),
           PaintAs = Paints.Valid(paint) ? paint : "",
           // Step 2: the piece's own body part number (checked free on this PC's unit when it goes on).

@@ -71,7 +71,7 @@ internal static class Panel
   static RectTransform? _scrollRow;
   static ScrollRect? _scroll;
   /// <summary>Canvas units kept free above the panel's top (the canvas is 1080 high).</summary>
-  const float TopMargin = 12;
+  internal const float TopMargin = 12;
   static TMP_FontAsset? _font;
   static bool _open = true;
   static string _selected = "";
@@ -121,6 +121,7 @@ internal static class Panel
       Fill();
     }
     FitScroll();
+    PanelDrag.Place();
     if (Time.unscaledTime < _next)
     {
       return;
@@ -380,10 +381,9 @@ internal static class Panel
     {
       return;
     }
-    var bottom = _panel != null && !_panel.WasCollected ? _panel.anchoredPosition.y : Plugin.Cfg.PanelBottom.Value;
     // header, the search row (Dec 23), the spacing between them and the panel's padding
-    var max = 1080f - bottom - TopMargin - 26 - 30 - 6 - 6 - 16;
-    var h = Mathf.Clamp(_body.rect.height, 20, Mathf.Max(120, max));
+    var max = 1080f - PanelDrag.Bottom - TopMargin - 26 - 30 - 6 - 6 - 16;
+    var h = Mathf.Clamp(_body.rect.height, 20, Mathf.Max(300, max));
     var l = Layout(_scrollRow.gameObject);
     if (Mathf.Abs(l.preferredHeight - h) > 0.5f)
     {
@@ -1090,6 +1090,12 @@ internal static class Panel
     m.Turn = Vector3.zero;
     m.Scale = 1f;
     Picks.Changed(m);
+    if (!m.Rest && !m.Custom && m.Pack.Replaces != "" && m.MountName.StartsWith("pauldron-", StringComparison.Ordinal))
+    {
+      // a pad moved before Dec 30: put on again, it faces as in the rest pose
+      Rebuild(m, m.MountName, m.PaintAs);
+      return;
+    }
     Fill();
   }
 

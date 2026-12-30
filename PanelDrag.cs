@@ -18,6 +18,9 @@ internal static class PanelDrag
   static RectTransform? _panel;
   static GameObject? _shield;
   static bool _dragging;
+  // The place the player chose: the bottom left corner. An open panel that would reach over the screen's top from there
+  // is shown lower (Place), and goes back to it when it is minimised.
+  static Vector2 _at;
   static int _resets = -1;
   static Sprite? _dots;
 
@@ -28,6 +31,7 @@ internal static class PanelDrag
   internal static void Grip(RectTransform head, RectTransform panel)
   {
     _panel = panel;
+    _at = new Vector2(Plugin.Cfg.PanelLeft.Value, Plugin.Cfg.PanelBottom.Value);
     _resets = AppDomain.CurrentDomain.GetData(ResetSignal) is int n ? n : 0;
     // Six grip dots at the row's left, as DoW4 Painter's Studio and Freehand show (Andreas: "armoury lacks the 6 buttons").
     var dots = Panel.Node("Grip", head);
@@ -95,6 +99,7 @@ internal static class PanelDrag
     // The button the press started on (Open/Minimise) is not clicked when the button comes up.
     e.eligibleForClick = false;
     _dragging = true;
+    _at = _panel.anchoredPosition;
     if (_shield != null && !_shield.WasCollected)
     {
       _shield.SetActive(true);
@@ -110,8 +115,28 @@ internal static class PanelDrag
     }
     var canvas = _panel.GetComponentInParent<Canvas>();
     var scale = canvas != null && canvas.scaleFactor > 0 ? canvas.scaleFactor : 1f;
-    var p = _panel.anchoredPosition + e.delta / scale;
-    _panel.anchoredPosition = Clamp(p);
+    _at = Clamp(_at + e.delta / scale);
+    Place();
+  }
+
+  /// <summary>The bottom edge the open panel's rows are measured from.</summary>
+  internal static float Bottom => _at.y;
+
+  /// <summary>Every frame: the panel at its place, its title row always below the screen's top and its width on screen
+  /// (AvatarAs5286, Dec 30: minimised near the top, then opened, Minimise was above the screen and stayed there after a
+  /// restart).</summary>
+  internal static void Place()
+  {
+    if (_panel == null || _panel.WasCollected)
+    {
+      return;
+    }
+    var p = Clamp(_at);
+    p.y = Mathf.Max(0, Mathf.Min(p.y, 1080f - Panel.TopMargin - _panel.rect.height));
+    if ((_panel.anchoredPosition - p).sqrMagnitude > 0.01f)
+    {
+      _panel.anchoredPosition = p;
+    }
   }
 
   /// <summary>Kept on screen: the whole width, and the title row below the top edge.</summary>
@@ -123,7 +148,7 @@ internal static class PanelDrag
       width = Mathf.Max(400, root.rect.width);
     }
     var w = _panel != null ? _panel.rect.width : 420f;
-    return new Vector2(Mathf.Clamp(p.x, 0, Mathf.Max(0, width - w)), Mathf.Clamp(p.y, 0, 1080f - 140f));
+    return new Vector2(Mathf.Clamp(p.x, 0, Mathf.Max(0, width - w)), Mathf.Clamp(p.y, 0, 1080f - Panel.TopMargin - 44f));
   }
 
   /// <summary>The place goes to the cfg and the clear layer goes.</summary>
@@ -142,7 +167,7 @@ internal static class PanelDrag
     {
       return;
     }
-    var at = _panel.anchoredPosition;
+    var at = _at;
     Plugin.Cfg.PanelLeft.Value = Mathf.Round(at.x);
     Plugin.Cfg.PanelBottom.Value = Mathf.Round(at.y);
     Plugin.Logger.LogInfo($"Armoury: panel moved to left {at.x:0}, bottom {at.y:0}");
@@ -188,10 +213,8 @@ internal static class PanelDrag
       _resets = n;
       Plugin.Cfg.PanelLeft.Value = (float)Plugin.Cfg.PanelLeft.DefaultValue;
       Plugin.Cfg.PanelBottom.Value = (float)Plugin.Cfg.PanelBottom.DefaultValue;
-      if (_panel != null && !_panel.WasCollected)
-      {
-        _panel.anchoredPosition = new Vector2(Plugin.Cfg.PanelLeft.Value, Plugin.Cfg.PanelBottom.Value);
-      }
+      _at = new Vector2(Plugin.Cfg.PanelLeft.Value, Plugin.Cfg.PanelBottom.Value);
+      Place();
       Plugin.Logger.LogInfo("Armoury: panel back at its default place (Reset panel places)");
     }
   }

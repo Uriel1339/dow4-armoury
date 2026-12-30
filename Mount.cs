@@ -69,6 +69,9 @@ internal sealed class Mounted
   public Transform Model = null!;
   /// <summary>The unit's axes as the bone carries them (bone space): the torso's facing in the pose on show.</summary>
   public Quaternion Frame = Quaternion.identity;
+  /// <summary>A shoulder pad whose Frame comes from the unit's rest pose (Mounts.PadAtRest); false: from the pose it was
+  /// measured in, as before Dec 30 (picks moved or turned by hand then).</summary>
+  public bool Rest;
   /// <summary>Where the piece's origin sits, found on the surface, in the unit's own axes from the bone.</summary>
   public Vector3 Surface;
   public Vector3 Offset;
@@ -328,7 +331,8 @@ internal static class Mounts
     return Unpainted(pack).Concat(pack.OwnMaterials.Where(m => pack.Materials.Contains(m) && Array.IndexOf(names, m) >= 0)).Distinct().ToArray();
   }
 
-  internal static string Add(Pack pack, string mountName, string paintAs = "")
+  /// <summary>rest: a pad faces as in the unit's rest pose (PadAtRest); false for a pick moved by hand before that.</summary>
+  internal static string Add(Pack pack, string mountName, string paintAs = "", bool rest = true)
   {
     var model = Model ?? throw new InvalidOperationException("no Painter model on show");
     Skeleton();
@@ -361,11 +365,16 @@ internal static class Mounts
     var face = m.Face;
     // A mount without a search (cockpit): the piece's origin on the bone, in the model's own axes.
     var still = loose || spec.Radius <= 0f && spec.Reach <= 0f && pack.Replaces == "";
-    var (frame, surface, how, on) = InDefaultPose(model, () => !loose && pack.Replaces != "" ? LocateWhole(pack, model, bone)
+    var (frame, surface, how, on) = InDefaultPose(model, () => !loose && pack.Replaces != "" ? LocateWhole(pack, model, bone, rest)
       : still ? (Quaternion.Inverse(bone.rotation) * model.rotation, Vector3.zero, "the model's axes", "the bone (no search)")
       : Locate(pack, model, spec, bone, face));
     m.Frame = frame;
     m.Surface = surface;
+    m.Rest = rest && !loose && pack.Replaces != "" && IsPad(bone);
+    if (m.Rest)
+    {
+      m.Face *= PadRoll(pack, mountName);
+    }
     if (pack.Replaces != "")
     {
       m.Fit = FitOf(pack, _fitSize);
@@ -1109,6 +1118,7 @@ internal static class Mounts
   /// <summary>Moves a piece onto a clicked spot (Place puts it there).</summary>
   internal static void SetSpot(Mounted m, Transform bone, Vector3 at, Quaternion rot)
   {
+    m.Rest = false;
     m.MountName = Custom;
     m.Bone = bone;
     m.Frame = rot;
@@ -1159,9 +1169,14 @@ internal static class Mounts
 
   /// <summary>A piece that replaces a body part (a whole helmet): that part's own triangles are hidden and the piece's
   /// origin goes to their centre, in the unit's axes as the bone carries them.</summary>
-  static (Quaternion Frame, Vector3 Surface, string How, string On) LocateWhole(Pack pack, Transform model, Transform bone)
+  static (Quaternion Frame, Vector3 Surface, string How, string On) LocateWhole(Pack pack, Transform model, Transform bone, bool rest = false)
   {
     var local = HeadAtRest(model, bone, FrameOf(model, bone, true, out var how), ref how);
+    if (rest && IsPad(bone) && PadAtRest(model, bone) is { } pad)
+    {
+      how = FormattableString.Invariant($"facing from the rest pose ({Quaternion.Angle(local, pad):F1} deg from the shoulders' in this pose)");
+      local = pad;
+    }
     var parts = Hide.PartsOf(pack.Replaces);
     _fitSize = Vector3.zero;
     if (parts.Count == 0)
@@ -1180,6 +1195,13 @@ internal static class Mounts
     var axes = bone.rotation * local;
     var (on, centre, size) = Hide.PlaceOf(pack.Id, parts, axes, model);
     var surface = Quaternion.Inverse(axes) * (centre - bone.position);
+    // Dec 30: the Company Master's shoulder_left holds more than his pad (1.9 m wide), the Chief Librarian's
+    // shoulder_right too: the pad's own shell then gives size and centre.
+    if (rest && IsPad(bone) && pack.Fits is { } f && (size.x > f.x * PadTooBig || size.z > f.z * PadTooBig) && PadShell(model, bone, local) is { } shell)
+    {
+      note += FormattableString.Invariant($", {size.x:0.00} x {size.z:0.00} m is more than a pad: measured on its shell");
+      (surface, size) = shell;
+    }
     _fitSize = size;
     var names = Scene?._archetype?.BodyPartMapping;
     string Name(int k) => names != null && k >= 0 && k < names.Length ? names[k] : k.ToString();
@@ -1208,6 +1230,100 @@ internal static class Mounts
     var turned = Quaternion.Inverse(bone.rotation) * head.rotation * (Quaternion.Inverse(headAtRest) * facing);
     how += FormattableString.Invariant($", the head's own turn ({Quaternion.Angle(local, turned):F1} deg) taken out");
     return turned;
+  }
+
+  const float PadTooBig = 1.35f;
+
+  /// <summary>Centre and size (5th to 95th percentile, as Hide.PlaceOf) of the armour that rides a pad's bone alone, in the
+  /// given axes from the bone; null when there is too little of it.</summary>
+  static (Vector3 Centre, Vector3 Size)? PadShell(Transform model, Transform bone, Quaternion local)
+  {
+    var back = Quaternion.Inverse(local);
+    var pts = Hide.ShellOf(model, bone).Select(p => back * Vector3.Scale(p, bone.lossyScale)).ToArray();
+    if (pts.Length < 50)
+    {
+      return null;
+    }
+    (float Mid, float Span) Of(Func<Vector3, float> f)
+    {
+      var k = pts.Select(f).OrderBy(x => x).ToArray();
+      float lo = k[(int)(k.Length * 0.05f)], hi = k[Math.Min(k.Length - 1, (int)(k.Length * 0.95f))];
+      return ((lo + hi) / 2f, hi - lo);
+    }
+    var (x, y, z) = (Of(v => v.x), Of(v => v.y), Of(v => v.z));
+    return (new Vector3(x.Mid, y.Mid, z.Mid), new Vector3(x.Span, y.Span, z.Span));
+  }
+
+  /// <summary>Space Marine 2 models its pads with the arms stretched out, Dawn of War IV with the arms lowered: an SM2 pad
+  /// lay on the shoulder with its outer side up. 37 degrees: the roll at which the SM2 pads' sizes match the
+  /// Intercessor's own pad (32 to 42 on the plain ones; Andreas had turned his by hand by 40).</summary>
+  const float Sm2PadRoll = 37f;
+
+  static Quaternion PadRoll(Pack pack, string mountName) => !pack.Id.StartsWith("sm2-pad-", StringComparison.Ordinal) ? Quaternion.identity
+    : Quaternion.Euler(0, 0, mountName == "pauldron-r" ? -Sm2PadRoll : mountName == "pauldron-l" ? Sm2PadRoll : 0f);
+
+  static bool IsPad(Transform bone) => bone.name.Contains("shoulderpauldron", StringComparison.OrdinalIgnoreCase);
+
+  /// <summary>
+  /// Dec 30 (the Deathwatch Inquisition pad sat crooked; every SM2 pad did, mostly for want of PadRoll): the pads' joints
+  /// are turned in the default pose (rifle in hand; 7 and 15 deg on the Intercessor), and a pad facing as the body does
+  /// there keeps that turn for good. As HeadAtRest,
+  /// but from the skin alone: the unit's axes in the bone's own, from its bindpose. The skin's space needn't be upright
+  /// (Dec 14: 103 deg), so its up and right are the axes nearest to hip-to-chest and left-to-right pad.
+  /// Null when no skin has the four joints.
+  /// </summary>
+  internal static Quaternion? PadAtRest(Transform model, Transform bone)
+  {
+    foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), true))
+    {
+      var r = c.Cast<SkinnedMeshRenderer>();
+      var bones = r.bones;
+      var binds = r.sharedMesh != null ? r.sharedMesh.bindposes : null;
+      if (bones == null || binds == null || binds.Length != bones.Length)
+      {
+        continue;
+      }
+      Matrix4x4? own = null;
+      Vector3? left = null, right = null, hip = null, chest = null;
+      for (var i = 0; i < bones.Length; i++)
+      {
+        if (bones[i] == null || Unset(binds[i]))
+        {
+          continue;
+        }
+        if (bones[i].Pointer == bone.Pointer)
+        {
+          own = binds[i];
+        }
+        Vector3 At() => binds[i].inverse.GetColumn(3);
+        switch (bones[i].name)
+        {
+          case "L_shoulderpauldron_JNT": left = At(); break;
+          case "R_shoulderpauldron_JNT": right = At(); break;
+          case "Hip_JNT": hip = At(); break;
+          case "spline03_JNT": chest = At(); break;
+        }
+      }
+      if (own is not { } bind || left is not { } l || right is not { } rr || hip is not { } h || chest is not { } ch || bind.determinant <= 0)
+      {
+        continue;
+      }
+      var up = Axis(ch - h);
+      var side = Axis(rr - l);
+      if (Math.Abs(Vector3.Dot(up, side)) > 0.5f)
+      {
+        continue;
+      }
+      return Quaternion.LookRotation(bind.MultiplyVector(Vector3.Cross(side, up)), bind.MultiplyVector(up));
+    }
+    return null;
+  }
+
+  /// <summary>The axis (either way) a direction is nearest to.</summary>
+  static Vector3 Axis(Vector3 v)
+  {
+    var (x, y, z) = (Math.Abs(v.x), Math.Abs(v.y), Math.Abs(v.z));
+    return x >= y && x >= z ? new Vector3(Math.Sign(v.x), 0, 0) : y >= z ? new Vector3(0, Math.Sign(v.y), 0) : new Vector3(0, 0, Math.Sign(v.z));
   }
 
   /// <summary>The size of the part the last whole helmet replaced (dev bridge: a pack's "fits_m" is measured with it).</summary>
@@ -2113,7 +2229,7 @@ internal static class Mounts
         Plugin.Logger.LogInfo($"Armoury: {m.Pack.Id} looked at again once the unit's paint data was ready{Cover(m)}");
         continue;
       }
-      var (frame, surface, how, on) = InDefaultPose(model, () => LocateWhole(m.Pack, model, m.Bone));
+      var (frame, surface, how, on) = InDefaultPose(model, () => LocateWhole(m.Pack, model, m.Bone, m.Rest));
       m.Frame = frame;
       m.Surface = surface;
       m.Fit = FitOf(m.Pack, _fitSize);
