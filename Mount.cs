@@ -1073,6 +1073,39 @@ internal static class Mounts
     return $"mounted {pack.Id} on {bone.name} (clicked spot) at {FormattableString.Invariant($"({at.x:F3}, {at.y:F3}, {at.z:F3})")} in the bone's axes";
   }
 
+  /// <summary>
+  /// A piece on a clicked spot hides the body part it replaces and is sized on it, as on its usual mount, while it sits
+  /// near that part; a helmet put on the belt leaves the head as it is. Dec 30 (imperial555551 on Nexus: Click to place a
+  /// pauldron, then show another model of the squad: the stock pad was back, through the custom one): AddAt never hid
+  /// anything, so every time a clicked piece was put on again (another model, a colour, a restart) the part came back,
+  /// in battles too (their recipes take the Painter's rules).
+  /// </summary>
+  internal static string Cover(Mounted m)
+  {
+    var pack = m.Pack;
+    if (!m.Custom || pack.Replaces == "" || pack.Skin != null || m.Model is not { } model
+      || !Table.TryGetValue(pack.Mount, out var spec) || BoneOf(model, spec.Bone) is not { } bone)
+    {
+      return "";
+    }
+    var (away, reach, on) = InDefaultPose(model, () =>
+    {
+      var (frame, surface, _, found) = LocateWhole(pack, model, bone);
+      var centre = bone.position + bone.rotation * frame * surface;
+      var here = m.Bone.position + m.Bone.rotation * m.Frame * (m.Surface + m.Offset);
+      return (Vector3.Distance(centre, here), Math.Max(0.3f, _fitSize.magnitude / 2f), found);
+    });
+    m.Fit = FitOf(pack, _fitSize);
+    // Nothing hidden: the Painter's model data isn't the unit's yet. The rule stays, Replace makes it again.
+    var far = Hide.RuleOf(pack.Id) is { Count: > 0 } && away > reach;
+    if (far)
+    {
+      Hide.Clear(pack.Id, model);
+    }
+    Place(m);
+    return FormattableString.Invariant($"; {away:0.00} m from the part it replaces (near: {reach:0.00} m): ") + (far ? "that part stays" : "over " + on);
+  }
+
   /// <summary>Moves a piece onto a clicked spot (Place puts it there).</summary>
   internal static void SetSpot(Mounted m, Transform bone, Vector3 at, Quaternion rot)
   {
@@ -2072,6 +2105,12 @@ internal static class Mounts
       {
         var all = Crewed(m.Pack.Replaces + (m.Pack.ReplacesAlso != "" ? "," + m.Pack.ReplacesAlso : ""), CrewOf(m.Pack));
         Plugin.Logger.LogInfo($"Armoury: {m.Pack.Id} hid again once the unit's paint data was ready: {Hide.Apply(model, Hide.PartsOf(all), m.Pack.Id, Hide.MatsOf(all), m.Pack.ReplacesUv, m.HideAbove, m.HideWithin, edge: m.HideEdge)}");
+        continue;
+      }
+      if (m.Custom)
+      {
+        // on a clicked spot: the hiding and size again, the spot stays the player's
+        Plugin.Logger.LogInfo($"Armoury: {m.Pack.Id} looked at again once the unit's paint data was ready{Cover(m)}");
         continue;
       }
       var (frame, surface, how, on) = InDefaultPose(model, () => LocateWhole(m.Pack, model, m.Bone));

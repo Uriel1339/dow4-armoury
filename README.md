@@ -78,7 +78,7 @@ DoW4 Painter isn't needed. The game strips the skeletons off its models; the Arm
 itself (0.4.7, `Mounts.Skeleton`), before that only DoW4 Painter did and pieces had no bone to sit on without it.
 
 Open the Painter. The Armoury panel sits at the bottom left: open a group, click a piece to put it on the unit on
-show, click it again to pick it for the controls (move, turn, size, mirror, colours, click to place, remove). Only
+show, click it again to pick it for the controls (move, turn, size, mirror, colours, remove; click to place for pieces that sit on top, not for helmets, heads and pads). Only
 groups with a piece for the unit on show are listed. Picks are kept per scheme and unit type in
 `BepInEx\config\DoW4.Armoury\picks.json`.
 

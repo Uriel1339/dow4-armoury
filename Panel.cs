@@ -539,24 +539,35 @@ internal static class Panel
         l.color = mount == m.MountName ? Gold : TextColor;
       }
     }
-    // 0.4.0: click on the unit to put the piece there; the bone view shows while this is on.
-    var click = Row(_body, 28);
-    var (_, cl) = Btn(click, Attach.Placing ? "Placing: click the unit" : "Click to place", () =>
+    // Dec 30 (Andreas): not for a piece that replaces a body part (helmets, heads, pads): the buttons below move those.
+    if (!Clickable(pack))
     {
-      Attach.SetPlacing(!Attach.Placing);
-      Fill();
-    }, 0, true, "Click place");
-    cl.color = Attach.Placing ? Gold : TextColor;
-    if (Attach.Placing)
-    {
-      var (_, bl) = Btn(click, Attach.Skeleton ? "Bones: on" : "Bones: off", () =>
+      if (Attach.Placing)
       {
-        Attach.Skeleton = !Attach.Skeleton;
+        Attach.SetPlacing(false);
+      }
+    }
+    else
+    {
+      // 0.4.0: click on the unit to put the piece there; the bone view shows while this is on.
+      var click = Row(_body, 28);
+      var (_, cl) = Btn(click, Attach.Placing ? "Placing: click the unit" : "Click to place", () =>
+      {
+        Attach.SetPlacing(!Attach.Placing);
         Fill();
-      }, 104, true, "Bones");
-      bl.color = Attach.Skeleton ? Gold : TextColor;
-      Wrap(_body, Attach.Status != "" ? Attach.Status
-        : "Click the unit where the piece goes: it sits on the surface there and moves with the bone under it. Gold marks are its usual places. Click the button again when done.", Muted);
+      }, 0, true, "Click place");
+      cl.color = Attach.Placing ? Gold : TextColor;
+      if (Attach.Placing)
+      {
+        var (_, bl) = Btn(click, Attach.Skeleton ? "Bones: on" : "Bones: off", () =>
+        {
+          Attach.Skeleton = !Attach.Skeleton;
+          Fill();
+        }, 104, true, "Bones");
+        bl.color = Attach.Skeleton ? Gold : TextColor;
+        Wrap(_body, Attach.Status != "" ? Attach.Status
+          : "Click the unit where the piece goes: it sits on the surface there and moves with the bone under it. Gold marks are its usual places. Click the button again when done.", Muted);
+      }
     }
     // Step 2 / Freehand (Andreas, Dec 16: "limit free hand to the selected accessory"): while on, Freehand strokes go on
     // this piece alone, on its own paint, never on the armour under it. Shown only with Freehand loaded.
@@ -1067,6 +1078,10 @@ internal static class Panel
     Picks.Changed(m);
     Fill();
   }
+
+  /// <summary>Click to place is for pieces that sit on top of the unit (seals, skulls, wings), not for hoods and those that take a
+  /// body part's place.</summary>
+  static bool Clickable(Pack pack) => pack.Replaces == "" && pack.ReplacesBones.Length == 0 && !pack.Id.StartsWith("hood-");
 
   static void Reset(Mounted m)
   {

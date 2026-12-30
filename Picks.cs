@@ -1023,6 +1023,7 @@ internal static class Picks
     m.Scale = pick.Scale <= 0 ? 1f : pick.Scale;
     m.Mirror = pick.Mirror == true;
     Mounts.Place(m);
+    how += Mounts.Cover(m);
     // Its own part number: the pick's while it is free on this unit, else a new one, kept in the pick (saved by the
     // caller's Save, or at the next change: a number given on load is the same next time while the unit has it free).
     Mounts.Step = "giving it a part number";
@@ -1415,6 +1416,7 @@ internal static class Picks
     Mounts.SetSpot(m, bone, at, rot);
     m.Offset = Vector3.zero;
     m.Turn = Vector3.zero;
+    Mounts.Cover(m);
     Changed(m);
   }
 

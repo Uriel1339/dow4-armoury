@@ -1241,6 +1241,8 @@ internal static class Hide
     }
     // The posed meshes the surface search reads are of the swapped meshes now.
     Posed.Clear();
+    _drawnSig = DrawnSignature(model);
+    _ruleSig = _maskSig;
     Last = string.Join(", ", rules.Select(x => $"{x.Text} ({x.Count})")) + ": " + (notes.Count > 0 ? string.Join("; ", notes) : "no drawn skins");
     return Last;
   }
@@ -2079,10 +2081,32 @@ internal static class Hide
     return o.ToString();
   }
 
-  /// <summary>A whole-part rule hid nothing and the Painter's model data changed since it was made: worth making again
-  /// (Mounts.Tick places the pieces again).</summary>
+  /// <summary>The skins drawn when the rules were made last (Rebuild).</summary>
+  static string _drawnSig = "";
+  /// <summary>The model data they were made from (_maskSig moves on when a click or a placing reads the masks).</summary>
+  static string _ruleSig = "";
+
+  static string DrawnSignature(Transform model)
+  {
+    var o = new System.Text.StringBuilder();
+    foreach (var c in model.GetComponentsInChildren(Il2CppType.Of<SkinnedMeshRenderer>(), false))
+    {
+      var r = c.Cast<SkinnedMeshRenderer>();
+      if (r.sharedMesh != null && Posed.Drawn(r))
+      {
+        o.Append(r.GetInstanceID()).Append(';');
+      }
+    }
+    return o.ToString();
+  }
+
+  /// <summary>The Painter's model data or the drawn skins changed since the whole-part rules were made: worth making again
+  /// (Mounts.Tick places the pieces again). Until 0.5.4 only when a rule had hidden nothing. Dec 30 (Nexus, a picture: the
+  /// stock pad through the Deathwatch one after a change from Intercessor to Sergeant): the last model's part mask on the
+  /// new model's skin hides some wrong triangles, which counted as done, and a skin drawn later was never looked at.</summary>
   internal static bool Stale(Transform model) =>
-    Rules.Values.Any(r => (r.Parts != null || r.Bones != null) && r.Count == 0) && model.GetInstanceID() == _model && MaskSignature() != _maskSig;
+    _holdUntil <= 0f && model.GetInstanceID() == _model && Rules.Values.Any(r => r.Parts != null || r.Bones != null)
+    && (MaskSignature() != _ruleSig || DrawnSignature(model) != _drawnSig);
 
   /// <summary>A part mask on the CPU: the body part and material type per texel (-1 uncovered).</summary>
   sealed class Mask
