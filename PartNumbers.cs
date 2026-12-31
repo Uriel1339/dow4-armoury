@@ -55,16 +55,29 @@ internal static class PartNumbers
   }
 
   /// <summary>The piece's own number: the pick's when it is still free on this unit and no other piece on show has it,
-  /// else the first free one (-1: none free; the piece then bakes as body part 0, as before step 2).</summary>
+  /// else the first free one, else a spare one (-1: not even that; the piece then bakes as body part 0, as before step 2).</summary>
   internal static int Assign(int? wanted, Mounted self)
   {
     var free = Free();
     var taken = Mounts.List.Where(m => m != self && m.Alive && m.N >= 0).Select(m => m.N).ToHashSet();
-    if (wanted is { } w && free.Contains(w) && !taken.Contains(w))
+    if (wanted is { } w && !taken.Contains(w) && (free.Contains(w) || free.All(taken.Contains) && BodyName(w) == "_none"))
     {
       return w;
     }
-    return free.FirstOrDefault(p => !taken.Contains(p), -1);
+    return free.FirstOrDefault(p => !taken.Contains(p), -1) is var n and >= 0 ? n : Spare(taken, self.Pack.OwnTypes(self.TypeNames, self.Remap));
+  }
+
+  /// <summary>Dec 31 (Imperial555551: the visor of a helmet on the Infiltrator and the groin of its armour took each other's
+  /// colour): the Infiltrator's part mask has stray dots of every number, so none counted as free, the piece got none of its own
+  /// and baked as body part 0, "base". A number without a name ("_none") is no part of the unit, only such dots: the one the
+  /// fewest of the piece's own materials are on.</summary>
+  static int Spare(HashSet<int> taken, IEnumerable<int> types)
+  {
+    var used = Used();
+    var own = types.Where(k => k >= 0 && k < used.Length).ToList();
+    int Dots(IEnumerable<int> of, int p) => of.Count(k => (used[k] & (1 << p)) != 0);
+    return Enumerable.Range(1, 31).Where(p => BodyName(p) == "_none" && !taken.Contains(p))
+      .OrderBy(p => Dots(own, p)).ThenBy(p => Dots(Enumerable.Range(0, used.Length), p)).ThenBy(p => p).FirstOrDefault(-1);
   }
 
   /// <summary>The pairs the scheme on show paints (a brush layer's regions hold them), as P * 32 + M, and the pairs the

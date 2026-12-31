@@ -523,10 +523,16 @@ internal static class BattleRecipes
     // sergeants, wear when they all wear the same.
     // Differently dressed ones: the one whose name is nearest (a weapon bought in battle puts another model there, Dec 27:
     // "all modifications reverted to vanilla").
-    if (variant == "" && !unknown && model != "" && !units.ContainsKey(archetype))
+    // Dec 31: also when the unit type has a list of its own. That one is from an early version, when picks were kept per unit
+    // type; a sergeant's battle-only weapons brought its old helmet back (or an open helmet's head without the helmet).
+    if (variant == "" && !unknown && model != "")
     {
-      var role = units.Where(kv => kv.Key.StartsWith(archetype + "|", StringComparison.Ordinal) && kv.Value.Count > 0
+      var role = units.Where(kv => kv.Key.StartsWith(archetype + "|", StringComparison.Ordinal)
         && Picks.IsSergeant(kv.Key) == Picks.IsSergeant(model)).ToList();
+      if (role.Any(kv => kv.Value.Count > 0) || !units.ContainsKey(archetype))
+      {
+        role.RemoveAll(kv => kv.Value.Count == 0);
+      }
       if (role.Count > 0)
       {
         variant = role.Select(kv => kv.Key[(archetype.Length + 1)..]).OrderByDescending(v => SamePrefix(v, model)).ThenBy(v => v, StringComparer.Ordinal).First();
