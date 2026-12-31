@@ -123,6 +123,7 @@ internal static class BattleRecipes
         if (File.Exists(FilePath))
         {
           _all = JsonSerializer.Deserialize<Dictionary<string, Recipe>>(File.ReadAllText(FilePath), Json);
+          Crests();
           _readAt = File.GetLastWriteTimeUtc(FilePath);
         }
       }
@@ -131,6 +132,21 @@ internal static class BattleRecipes
         Plugin.Logger.LogWarning("Armoury: battle-recipes.json unreadable, starting empty: " + e.Message);
       }
       return _all ??= new Dictionary<string, Recipe>();
+    }
+  }
+
+  /// <summary>Recipes from before Dec 31 left the crest off every SM2 and ZC helmet (Mounts.CrestCheck).</summary>
+  static void Crests()
+  {
+    foreach (var r in _all?.Values ?? Enumerable.Empty<Recipe>())
+    {
+      if (r?.Pieces?.Any(p => p.Bare) == true && r.Pieces.Any(p => Mounts.IsHelmet(p.Pack)))
+      {
+        foreach (var p in r.Pieces)
+        {
+          p.Bare = false;
+        }
+      }
     }
   }
 
@@ -327,7 +343,7 @@ internal static class BattleRecipes
     var p = new RecipePiece
     {
       Pack = m.Pack.Id, Skin = m.Pack.Skin != null, Bare = m.Bare, Types = m.TypeNames, BodyOf = m.BodyOf,
-      Remap = m.Remap != null && m.Remap.Count > 0 ? new Dictionary<string, string>(m.Remap) : null, N = m.N, Wear = m.Wear,
+      Remap = m.BakeRemap is { Count: > 0 } remap ? new Dictionary<string, string>(remap) : null, N = m.N, Wear = m.Wear,
     };
     if (m.Pack.Skin == null)
     {

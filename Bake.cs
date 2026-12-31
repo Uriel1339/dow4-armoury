@@ -76,6 +76,7 @@ internal static class Bake
     }
     // Which body part each material's texels say: when that changes (the player painted the piece, or the part under
     // it), the part map is made again and the piece gets a new baker.
+    PartNumbers.Follow(m, painted);
     var body = PartNumbers.Choose(m, painted, selected);
     if (m.Data != null && !body.SequenceEqual(m.BodyOf))
     {
@@ -113,7 +114,7 @@ internal static class Bake
           Object.Destroy(m.IdTex);
         }
       }
-      var (id, lookup) = m.Pack.IdMap(m.TypeNames, body, m.Remap);
+      var (id, lookup) = m.Pack.IdMap(m.TypeNames, body, m.BakeRemap);
       m.IdTex = id;
       m.Owned.Add(id);
       var data = ScriptableObject.CreateInstance(Il2CppType.Of<ArmyPainterModelData>()).Cast<ArmyPainterModelData>();
@@ -691,13 +692,24 @@ internal static class WearMatch
       var px = (byte[])p.FxBytes.Clone();
       var ao = p.Ao.Length == p.Mat.Length ? p.Ao : null;
       var matched = new List<string>();
+      var remap = m.BakeRemap;
+      // A zone that follows another one counts as part of it: its wear comes out as if the two were one zone.
+      var asOne = Enumerable.Range(0, p.Materials.Length + 1).ToArray();
+      foreach (var (zone, other) in p.Follows)
+      {
+        int z = Array.IndexOf(p.Materials, zone), o = Array.IndexOf(p.Materials, other);
+        if (z >= 0 && o >= 0 && remap != null && remap.TryGetValue(zone, out var like) && like == (remap.TryGetValue(other, out var its) ? its : other))
+        {
+          asOne[z + 1] = o + 1;
+        }
+      }
       var mine = new int[1024];
       var lut = new byte[1024];
       var texels = new List<int>();
       for (var j = 0; j < p.Materials.Length; j++)
       {
         var name = p.Materials[j];
-        var asName = m.Remap != null && m.Remap.TryGetValue(name, out var to) ? to : name;
+        var asName = remap != null && remap.TryGetValue(name, out var to) ? to : name;
         var k = Array.IndexOf(m.TypeNames, asName);
         if (k < 0 || (kept == null ? Source(m, k) : kept.TryGetValue(asName, out var text) ? Gather(text) : null) is not { } unit)
         {
@@ -711,7 +723,7 @@ internal static class WearMatch
         texels.Clear();
         for (var t = 0; t < p.Mat.Length; t++)
         {
-          if (p.Mat[t] != j + 1)
+          if (asOne[p.Mat[t]] != j + 1)
           {
             continue;
           }

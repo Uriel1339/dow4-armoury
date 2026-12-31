@@ -117,7 +117,7 @@ public static class PieceParts
       bodyPart = Own(hit.M, hit.Type);
       material = hit.Type;
       distance = hit.T;
-      name = $"{hit.M.Pack.Name}, {Nice(hit.M.TypeNames, hit.Type)}";
+      name = $"{hit.M.Pack.Name}, {Nice(hit.M, hit.Type)}";
       return true;
     }
     catch (Exception e)
@@ -134,7 +134,7 @@ public static class PieceParts
 
   /// <summary>A piece part's name, or null when no piece on show has that pair.</summary>
   public static string? NameOf(int bodyPart, int material) =>
-    Of(bodyPart, material) is { } m ? $"{m.Pack.Name}, {Nice(m.TypeNames, material)}" : null;
+    Of(bodyPart, material) is { } m ? $"{m.Pack.Name}, {Nice(m, material)}" : null;
 
   /// <summary>The unit's body part (same material type) a piece part takes its paint from while the scheme doesn't paint
   /// the piece's own pair: the part under the piece, or another part with that material; -1 when the piece part is
@@ -264,7 +264,8 @@ public static class PieceParts
   static Mounted? Of(int bodyPart, int material) => Mounts.List.FirstOrDefault(p =>
     p.Alive && material >= 0 && material < p.TrianglesPerType.Length && p.TrianglesPerType[material] > 0 && Own(p, material) == bodyPart);
 
-  static string Nice(string[] names, int k) => k >= 0 && k < names.Length ? names[k].Replace('_', ' ') : "material " + k;
+  static string Nice(Mounted m, int k) => k < 0 || k >= m.TypeNames.Length ? "material " + k
+    : m.Pack.ZoneNames.TryGetValue(m.TypeNames[k], out var own) ? own : m.TypeNames[k].Replace('_', ' ');
 
   static Mesh? _posed;
 
@@ -321,7 +322,8 @@ public static class PieceParts
         var size = m.Pack.Size;
         var at = Math.Clamp((int)(cv * size), 0, size - 1) * size + Math.Clamp((int)(cu * size), 0, size - 1);
         var mat = m.Pack.MaterialOf(at);
-        if (mat != "" && m.Remap != null && m.Remap.TryGetValue(mat, out var to))
+        // A zone that follows another one is still found as itself, so it can be painted (with a number of the piece's own).
+        if (mat != "" && (m.N >= 0 ? m.Remap : m.BakeRemap) is { } remap && remap.TryGetValue(mat, out var to))
         {
           mat = to;
         }
@@ -386,7 +388,7 @@ public static class PieceParts
             if (n.M == m)
             {
               piece++;
-              var key = Nice(m.TypeNames, n.Type);
+              var key = Nice(m, n.Type);
               types[key] = types.GetValueOrDefault(key) + 1;
             }
             else

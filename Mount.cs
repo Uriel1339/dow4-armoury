@@ -126,6 +126,11 @@ internal sealed class Mounted
   /// type for all of them ("painted_metal_1".."4"), or one per material ("wax=painted_metal_1;parchment=painted_metal_3").</summary>
   public string PaintAs = "";
   public Dictionary<string, string>? Remap;
+  /// <summary>The zones that take another one's paint right now (PartNumbers.Follow): material -> the type it bakes as.</summary>
+  public Dictionary<string, string>? Following;
+  /// <summary>What the bake goes by: the choices (Remap) and the zones that follow another one.</summary>
+  public Dictionary<string, string>? BakeRemap => Following == null ? Remap
+    : new Dictionary<string, string>((Remap ?? new Dictionary<string, string>()).Concat(Following));
   /// <summary>Cloth linked to a Basic slot (PartNumbers.LinkCloth): per material type, the unit's body part whose paint it
   /// takes while the piece's own pair isn't painted; null when none.</summary>
   public Dictionary<int, int>? Force;
@@ -328,7 +333,7 @@ internal static class Mounts
   internal static string[] Colourable(Pack pack)
   {
     var names = TypeNames();
-    return Unpainted(pack).Concat(pack.OwnMaterials.Where(m => pack.Materials.Contains(m) && Array.IndexOf(names, m) >= 0)).Distinct().ToArray();
+    return Unpainted(pack).Concat(pack.OwnMaterials.Concat(pack.FollowZones()).Where(m => pack.Materials.Contains(m) && Array.IndexOf(names, m) >= 0)).Distinct().ToArray();
   }
 
   /// <summary>rest: a pad faces as in the unit's rest pose (PadAtRest); false for a pick moved by hand before that.</summary>
@@ -2244,6 +2249,10 @@ internal static class Mounts
 
   static float _nextCrest;
 
+  /// <summary>A piece that takes the head's place and is a helmet by its group ("DoW4 Helmets", "SM2 HERO HELMETS", "ZC
+  /// helmets"...), not one of the bare or droid heads.</summary>
+  internal static bool IsHelmet(string id) => Picks.Covers(id) && Panel.GroupOf(id).Contains("helmet", StringComparison.OrdinalIgnoreCase);
+
   /// <summary>Pieces on top of or beside the helmet (helmet-top, helmet-side) are drawn only where there is a helmet:
   /// on a bare head (Hide.BareHead) only while a whole helmet piece is on too (Dec 19, Andreas: the crest "needs to be
   /// turned off on characters without a helmet").</summary>
@@ -2259,10 +2268,10 @@ internal static class Mounts
     {
       return;
     }
-    // A whole helmet with a mesh (not a hide-only piece, not a skinned face). Dec 19: the head library's skinned helmets
-    // (group "DoW4 Helmets", "Helmet" until Dec 22) are helmets; its skinned bare heads ("DoW4 Heads") are faces.
-    var helmet = List.Any(m => m.Alive && m.Pack.Replaces != "" && m.Pack.Lod0.Tri.Length > 3 && (m.Pack.Skin == null || m.Pack.Group == "DoW4 Helmets"));
-    var face = List.Any(m => m.Alive && m.Pack.Replaces != "" && m.Pack.Skin != null && m.Pack.Group != "DoW4 Helmets");
+    // A whole helmet with a mesh, or a face. Dec 31: every helmet group counts (the crest was hidden on SM2 and ZC helmets,
+    // which are skinned like a face), and only pieces that cover a head: arms or a chest plate aren't a face, pads no helmet.
+    var helmet = List.Any(m => m.Alive && m.Pack.Lod0.Tri.Length > 3 && IsHelmet(m.Pack.Id));
+    var face = List.Any(m => m.Alive && m.Pack.Skin != null && Picks.Covers(m.Pack.Id) && !IsHelmet(m.Pack.Id));
     var bare = !helmet && (face || Hide.BareHead(model, Hide.PartsOf(Heads)));
     foreach (var m in List)
     {

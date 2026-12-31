@@ -107,6 +107,24 @@ internal static class PartNumbers
     return (painted, selected);
   }
 
+  /// <summary>Which of the piece's zones take another zone's paint now (Pack.Follows): the ones the scheme doesn't paint and
+  /// the player gave no colour. Before every bake; Choose then goes by it. A click still finds the zone itself
+  /// (PieceParts), so a style put on it paints the piece's own pair and it stops following.</summary>
+  internal static void Follow(Mounted m, HashSet<int> painted)
+  {
+    Dictionary<string, string>? now = null;
+    foreach (var (zone, other) in m.Pack.Follows)
+    {
+      var k = Array.IndexOf(m.TypeNames, zone);
+      if (m.Remap?.ContainsKey(zone) == true || (m.N >= 0 && k >= 0 && painted.Contains(m.N * 32 + k)))
+      {
+        continue;
+      }
+      (now ??= new Dictionary<string, string>())[zone] = m.Remap != null && m.Remap.TryGetValue(other, out var to) ? to : other;
+    }
+    m.Following = now;
+  }
+
   /// <summary>Per material type the piece has, the body part its texels say: its own number when the scheme paints the
   /// piece's own pair, else the part under the piece when the scheme paints that pair,
   /// else another part of the unit with that material (the torso first), else its own number (its own colour).</summary>
@@ -115,8 +133,8 @@ internal static class PartNumbers
     var own = m.N >= 0 ? m.N : 0;
     var used = Used();
     var body = Enumerable.Repeat(-1, 32).ToArray();
-    var mine = m.Pack.OwnTypes(m.TypeNames, m.Remap);
-    foreach (var k in m.Pack.TypesOf(m.TypeNames, m.Remap))
+    var mine = m.Pack.OwnTypes(m.TypeNames, m.BakeRemap);
+    foreach (var k in m.Pack.TypesOf(m.TypeNames, m.BakeRemap))
     {
       if (mine.Contains(k))
       {
@@ -375,6 +393,7 @@ internal static class PartNumbers
       var b = m.BodyOf[k];
       o.Add(b == m.N ? $"{name} {m.N}/{k} own" : $"{name} from {b} {BodyName(b)}{(b == m.Native ? " (under it)" : "")}");
     }
+    o.AddRange((m.Following ?? new Dictionary<string, string>()).Select(kv => $"{kv.Key.Replace('_', ' ')} like {kv.Value.Replace('_', ' ')}"));
     o.AddRange(m.ClothHow.Select(kv => $"{kv.Key.Replace('_', ' ')} as {kv.Value}"));
     return o.Count == 0 ? "none" : string.Join(", ", o);
   }

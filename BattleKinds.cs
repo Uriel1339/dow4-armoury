@@ -765,10 +765,19 @@ internal static class BattleKinds
           body32[i] = k.R.BodyOf[at];
         }
       }
+      // A recipe from before the piece had a zone that follows another one, or never baked: it follows here too.
+      foreach (var (zone, other) in k.Pack.Follows)
+      {
+        var at = Array.IndexOf(names, zone);
+        if (m.Remap?.ContainsKey(zone) != true && (at < 0 || at >= 32 || body32[at] < 0))
+        {
+          m.Remap = new Dictionary<string, string>(m.Remap ?? new Dictionary<string, string>()) { [zone] = other };
+        }
+      }
       if (k.R.BodyOf.Length == 0)
       {
         // never baked in the Painter: every type the piece has as its own number
-        foreach (var t in k.Pack.TypesOf(names, k.R.Remap))
+        foreach (var t in k.Pack.TypesOf(names, m.Remap))
         {
           body32[t] = k.R.N >= 0 ? k.R.N : 0;
         }

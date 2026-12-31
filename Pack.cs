@@ -114,6 +114,12 @@ internal sealed class Pack
   /// <summary>Materials that always paint as the piece's own pair, never the part under it (part.json "own_materials",
   /// Dec 21, Andreas: the SM2 pad's icon zone coloured apart from the pad).</summary>
   public string[] OwnMaterials = Array.Empty<string>();
+  /// <summary>Zones that look like another one until they are painted themselves: material -> the one it follows (part.json
+  /// "follows"; Dec 31, CommissarMoth: the "I" on the Deathwatch pads apart from the trim, without changing pads painted
+  /// before that). PartNumbers.Follow.</summary>
+  public Dictionary<string, string> Follows = new();
+  /// <summary>What a zone is called in the panel and the Painter instead of its material (part.json "zone_names").</summary>
+  public Dictionary<string, string> ZoneNames = new();
   /// <summary>The size (metres, the unit's left-right, up, front-back) of the part it was made to replace (part.json
   /// "fits_m"): on a bigger or smaller one it is sized to match (Dec 19: the Lion). Null: never sized.</summary>
   public Vector3? Fits;
@@ -253,6 +259,8 @@ internal sealed class Pack
       p.OwnMaterials = r.TryGetProperty("own_materials", out var om) && om.ValueKind == JsonValueKind.Array
         ? om.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString() ?? "").Where(x => x != "").ToArray()
         : Array.Empty<string>();
+      p.Follows = Names(r, "follows");
+      p.ZoneNames = Names(r, "zone_names");
       if (r.TryGetProperty("fits_m", out var fm) && fm.ValueKind == JsonValueKind.Array && fm.GetArrayLength() == 3)
       {
         var f = fm.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number ? x.GetSingle() : 0f).ToArray();
@@ -910,6 +918,33 @@ internal sealed class Pack
   {
     var fallback = Math.Max(0, Array.IndexOf(typeNames, "misc"));
     return Materials.Select(m => Array.IndexOf(typeNames, As(m, remap)) is var k and >= 0 ? k : fallback).Where(k => k < 32).Distinct().OrderBy(k => k).ToArray();
+  }
+
+  /// <summary>A part.json object of plain texts ("follows", "zone_names").</summary>
+  static Dictionary<string, string> Names(JsonElement r, string key)
+  {
+    var d = new Dictionary<string, string>();
+    if (r.TryGetProperty(key, out var o) && o.ValueKind == JsonValueKind.Object)
+    {
+      foreach (var kv in o.EnumerateObject())
+      {
+        if (kv.Value.ValueKind == JsonValueKind.String && kv.Value.GetString() is { Length: > 0 } v)
+        {
+          d[kv.Name] = v;
+        }
+      }
+    }
+    return d;
+  }
+
+  HashSet<string>? _zones;
+
+  /// <summary>The zones that follow another one and have texels in this copy of the piece's map (an older download of the
+  /// optional pads has none).</summary>
+  internal string[] FollowZones()
+  {
+    _zones ??= Mat.Distinct().Where(j => j > 0 && j <= Materials.Length).Select(j => Materials[j - 1]).ToHashSet();
+    return Follows.Keys.Where(_zones.Contains).ToArray();
   }
 
   /// <summary>The material types of "own_materials" (the piece's own pair always), but the ones the player gave one of

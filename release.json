@@ -9,7 +9,7 @@
   "experimental": ["SM2 Pauldrons"],
   "optional_about": "0.4.5 (Dec 23): first_version groups that ship as an optional file of their own on Nexus Mods (zip: the file name before -<version>.zip, same BepInEx/plugins/DoW4.Armoury/parts layout, no DLL). The main zip leaves them out. With none of a group's pieces installed, the panel shows its heading and a note to download it separately, on the unit types in units (archetype ids, prefix rule as part.json's) that have the stock part in replaces. Static text: nothing is checked online. version: the release that file was built for. It stays as uploaded while its pieces don't change (package.ps1 compares them with dist's zip of that version); set it to the new version when a pad changes.",
   "optional_files": {
-    "SM2 Pauldrons": { "zip": "DoW4-Armoury-SM2-Pauldrons", "version": "0.5.8", "units": ["spm"], "replaces": "shoulder_left" }
+    "SM2 Pauldrons": { "zip": "DoW4-Armoury-SM2-Pauldrons", "version": "0.5.10", "units": ["spm"], "replaces": "shoulder_left" }
   },
   "packs_hold": {
     "DoW4 Helmets": "meshes and maps extracted from Dawn of War IV's files (no-hood: none, hide only; Helmet crest: our own model)",

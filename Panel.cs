@@ -648,12 +648,14 @@ internal static class Panel
         }
         inRow++;
         var now = Paints.Of(m.PaintAs, mat, unpainted);
-        var cloth = PartNumbers.Cloths.Contains(mat);
-        var (_, l) = Btn(colours, $"{Cap(Nice(mat))}: {(cloth && now == "" ? "auto" : ColourLabel(now))}", () => Rebuild(m, m.MountName, Paints.Next(m.PaintAs, mat, unpainted)), 0, true, "Colours " + mat);
+        var cloth = PartNumbers.Cloths.Contains(mat) || m.Pack.Follows.ContainsKey(mat);
+        var (_, l) = Btn(colours, $"{Cap(Zone(m, mat))}: {(cloth && now == "" ? "auto" : ColourLabel(now))}", () => Rebuild(m, m.MountName, Paints.Next(m.PaintAs, mat, unpainted)), 0, true, "Colours " + mat);
         l.color = now == "" ? TextColor : Gold;
       }
-      Wrap(_body, $"The scheme doesn't colour these parts of the piece by itself: {string.Join(", ", unpainted.Select(Nice))}. Click one to try the scheme's painted colours on it, or keep the piece's own."
-        + string.Concat(m.ClothHow.Select(kv => $" {Cap(Nice(kv.Key))} on auto: {kv.Value}.")), Muted);
+      var alone = unpainted.Where(x => !m.Pack.Follows.ContainsKey(x)).ToArray();
+      Wrap(_body, ((alone.Length > 0 ? $"The scheme doesn't colour these parts of the piece by itself: {string.Join(", ", alone.Select(x => Zone(m, x)))}. Click one to try the scheme's painted colours on it, or keep the piece's own." : "")
+        + string.Concat(m.ClothHow.Select(kv => $" {Cap(Nice(kv.Key))} on auto: {kv.Value}."))
+        + string.Concat(m.Pack.Follows.Where(kv => unpainted.Contains(kv.Key)).Select(kv => $" {Cap(Zone(m, kv.Key))} on auto: the same colour as the {Zone(m, kv.Value)}, until you give it its own."))).Trim(), Muted);
     }
   }
 
@@ -1121,6 +1123,9 @@ internal static class Panel
   static string ShortLabel(string mount) => MountLabel(mount).Replace("Left ", "L ").Replace("Right ", "R ");
 
   static string Nice(string material) => material.Replace('_', ' ');
+
+  /// <summary>A zone's name in the panel: the piece's own word for it (part.json "zone_names"), else its material.</summary>
+  static string Zone(Mounted m, string material) => m.Pack.ZoneNames.TryGetValue(material, out var own) ? own : Nice(material);
 
   /// <summary>The pieces by group, in the panel's order.</summary>
   static IEnumerable<IGrouping<string, string>> Groups(string[] ids) => ids.GroupBy(GroupOf).OrderBy(g => OrderOf(g.Key)).ThenBy(g => g.Key);
