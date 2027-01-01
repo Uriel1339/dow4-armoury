@@ -21,6 +21,8 @@ every pad yet, so some trims, emblems or panels share a colour they shouldn't. T
 file on Nexus Mods, not in this zip: DoW4 Armoury - SM2 Pauldrons (Experimental) on the Files tab.
 Without it the panel shows the group on Space Marines with a note that it's a separate download.
 With it, this zip adds the two Deathwatch pads for the right shoulder too (the left ones, turned).
+Original 3D Models are made for this mod. The first are the Emperor's Shadows pauldrons, with the sun
+and tree or blank for your own decals.
 DoW4 Pauldrons and DoW4 Ork Parts hold no files: the mod reads them from your own game while it runs
 and keeps a copy in BepInEx\cache\DoW4Armoury on your PC. DoW4 Pauldrons are the hero pauldrons
 (Chaplain, Chief Librarian, Phobos Captain, Terminator Captain). DoW4 Ork Parts are Buzzsnap's head,
@@ -39,6 +41,17 @@ HOW TO USE IT
 - Ctrl+Z takes back your last change to a piece, Ctrl+Y brings it back.
 - Colours: each material of the piece takes one of the scheme's colours, or keeps its own.
 - Your pieces are kept per scheme and unit type in BepInEx\config\DoW4.Armoury\picks.json.
+
+
+MIXED HELMETS
+
+- Put a helmet on and switch on Mixed helmets in the panel. Then click the other helmets you want in
+  the squad. In battle, each model of the squad wears one of them.
+- Standard helmet adds the unit's own helmet to the mix. Random picks a mix from the open group.
+- Click a helmet in the mix to see it on the model and paint it. Each helmet keeps its own colours.
+- Save as list keeps a mix under a name for other squads, also in your other schemes.
+- Troopers and sergeants have a mix each: pick Troopers or Sergeants under Apply clicks to.
+- Mixed helmets show in single-player battles.
 
 
 IN BATTLE
@@ -75,17 +88,22 @@ INSTALL
 
 1. Install the BepInEx Pack for Dawn of War IV:
    https://www.nexusmods.com/warhammer40000dawnofwariv/mods/2
-2. Extract this zip into the folder that contains DawnOfWar4.exe
+2. Extract the main file (DoW4 Armoury {{MAIN}}) into the folder that contains DawnOfWar4.exe
    (Steam: right-click Dawn of War IV > Manage > Browse local files).
    The files go to BepInEx\plugins\DoW4.Armoury.
-3. Optional: extract DoW4-Armoury-SM2-Pauldrons-{{PADS}}.zip into the same folder for the SM2
+3. Extract the Update (DoW4 Armoury Update {{VERSION}}) into the same folder. It goes to
+   BepInEx\plugins\DoW4.Armoury.Update, beside the main file, and overwrites nothing.
+   The game then uses the Update's program and takes the other pieces from the main file.
+4. Optional: extract DoW4-Armoury-SM2-Pauldrons-{{PADS}}.zip into the same folder for the SM2
    pads. It needs DoW4 Armoury {{PADS}} or later and replaces none of this zip's files. An older
    pads file still works, but {{PADS}} adds the simpler models battles use for units further away.
-4. Start the game and open the Painter.
+5. Start the game and open the Painter.
 
-Updating: extract the new zip over the old version. Your picks stay.
+Updating: you need the main file once. After that, each new Update is a small download that holds
+everything new since the main file: extract it over the last Update. Your picks stay.
 Turning it off: set Enabled = false in BepInEx\config\com.dow4painter.armoury.cfg.
-Removing it: delete BepInEx\plugins\DoW4.Armoury, pads included (and, if you like,
+Removing it: delete BepInEx\plugins\DoW4.Armoury.Update and BepInEx\plugins\DoW4.Armoury, pads
+included (and, if you like,
 BepInEx\config\DoW4.Armoury, BepInEx\config\com.dow4painter.armoury.cfg and BepInEx\cache\DoW4Armoury).
 
 

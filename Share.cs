@@ -16,6 +16,9 @@ namespace DoW4.Armoury;
 /// left out, written the same way every time (Export) so a text can be compared with the picks it came from.
 /// 0.4.0: a clicked spot is "m":"custom" with "b":bone, "a":[x,y,z] (metres in the bone's axes) and "r":[x,y,z] (the
 /// surface's turn, Euler degrees in the bone's axes). An older Armoury reads it as the piece's default mount.
+/// Mixed helmets (Dec 30): the first helmet of a mix is an ordinary piece with "x":i; the others are list i of the root's
+/// "x":[[{piece}, ...], ...], in their order, a head under an open one ("h":1) after it. Models with the same mix share a list.
+/// An older Armoury reads the first helmet only.
 /// </summary>
 internal static class Share
 {
@@ -145,6 +148,11 @@ internal static class Share
       {
         // Also fires when Discard Changes puts the Painter's extras back (before EditRestore), so no cause is named.
         Plugin.Logger.LogInfo($"Armoury: pieces for scheme {scheme} taken from DoW4 Painter's extras (a code, a copy or a discarded edit)");
+        // A copy made with the Painter's Copy button: the original's battle recipes fit it.
+        if (!BattleRecipes.Has(scheme!) && Picks.Schemes().ToList().FirstOrDefault(s => s != scheme && BattleRecipes.Has(s) && Export(s) == text) is { } twin)
+        {
+          Plugin.Logger.LogInfo($"Armoury: {BattleRecipes.Copy(twin, scheme!)} battle recipe(s) of {twin} serve {scheme} too");
+        }
       }
     }
     catch (Exception e)
@@ -173,6 +181,9 @@ internal static class Share
     {
       return null;
     }
+    // the mixes' other helmets, each set written once
+    var mixes = new List<List<Pick>>();
+    var texts = new List<string>();
     using var ms = new MemoryStream();
     using (var w = new Utf8JsonWriter(ms))
     {
@@ -185,43 +196,82 @@ internal static class Share
         foreach (var p in picks)
         {
           w.WriteStartObject();
-          w.WriteString("p", p.Pack);
-          if (p.Mount != "")
+          Write(w, p);
+          if (p.Mix is { Count: > 0 } mix)
           {
-            w.WriteString("m", p.Mount);
-          }
-          if (p.Custom)
-          {
-            w.WriteString("b", p.Bone);
-            Vec(w, "a", p.At ?? new float[3], 4);
-            Vec(w, "r", p.Rot ?? new float[3], 1);
-          }
-          Vec(w, "o", p.Offset, 4);
-          Vec(w, "t", p.Turn, 2);
-          if (p.Rest == true)
-          {
-            w.WriteNumber("f", 1);
-          }
-          if (Math.Abs(p.Scale - 1f) > 1e-4f)
-          {
-            w.WriteNumber("s", Math.Round(p.Scale, 4));
-          }
-          if (p.PaintAs != "")
-          {
-            w.WriteString("c", p.PaintAs);
-          }
-          if (p.N is >= 0 and < 32)
-          {
-            w.WriteNumber("n", p.N.Value);
+            var others = mix.Where(x => x.Pack != p.Pack && x.Under != p.Pack || x.Pack == p.Pack && x.Under != null && x.Under != p.Pack).ToList();
+            var text = JsonSerializer.Serialize(others);
+            var at = texts.IndexOf(text);
+            if (at < 0)
+            {
+              at = mixes.Count;
+              mixes.Add(others);
+              texts.Add(text);
+            }
+            w.WriteNumber("x", at);
           }
           w.WriteEndObject();
         }
         w.WriteEndArray();
       }
       w.WriteEndObject();
+      if (mixes.Count > 0)
+      {
+        w.WriteStartArray("x");
+        foreach (var mix in mixes)
+        {
+          w.WriteStartArray();
+          foreach (var p in mix)
+          {
+            w.WriteStartObject();
+            Write(w, p);
+            if (p.Under != null)
+            {
+              w.WriteNumber("h", 1);
+            }
+            w.WriteEndObject();
+          }
+          w.WriteEndArray();
+        }
+        w.WriteEndArray();
+      }
       w.WriteEndObject();
     }
     return Encoding.UTF8.GetString(ms.ToArray());
+  }
+
+  /// <summary>One piece's fields, defaults left out.</summary>
+  static void Write(Utf8JsonWriter w, Pick p)
+  {
+    w.WriteString("p", p.Pack);
+    if (p.Mount != "")
+    {
+      w.WriteString("m", p.Mount);
+    }
+    if (p.Custom)
+    {
+      w.WriteString("b", p.Bone);
+      Vec(w, "a", p.At ?? new float[3], 4);
+      Vec(w, "r", p.Rot ?? new float[3], 1);
+    }
+    Vec(w, "o", p.Offset, 4);
+    Vec(w, "t", p.Turn, 2);
+    if (p.Rest == true)
+    {
+      w.WriteNumber("f", 1);
+    }
+    if (Math.Abs(p.Scale - 1f) > 1e-4f)
+    {
+      w.WriteNumber("s", Math.Round(p.Scale, 4));
+    }
+    if (p.PaintAs != "")
+    {
+      w.WriteString("c", p.PaintAs);
+    }
+    if (p.N is >= 0 and < 32)
+    {
+      w.WriteNumber("n", p.N.Value);
+    }
   }
 
   static void Vec(Utf8JsonWriter w, string name, float[] v, int digits)
@@ -257,6 +307,8 @@ internal static class Share
     }
     var mounts = Mounts.MountNames.ToHashSet();
     var units = new Dictionary<string, List<Pick>>();
+    var mixes = root.TryGetProperty("x", out var x) && x.ValueKind == JsonValueKind.Array
+      ? x.EnumerateArray().Take(MaxMixes).Select(m => ReadMix(m, mounts)).ToList() : new List<List<Pick>>();
     foreach (var unit in u.EnumerateObject())
     {
       if (!Name.IsMatch(unit.Name) || unit.Value.ValueKind != JsonValueKind.Array)
@@ -270,31 +322,16 @@ internal static class Share
         {
           continue;
         }
-        var pack = Str(e, "p");
-        if (!PackId.IsMatch(pack) || list.Any(x => x.Pack == pack))
+        if (Read(e, mounts) is not { } pick || list.Any(p => p.Pack == pick.Pack))
         {
           continue;
         }
-        var mount = Str(e, "m");
-        var paint = Str(e, "c");
-        // 0.4.0: a clicked spot names its bone; without a plain bone name it goes on the piece's default mount.
-        var bone = Str(e, "b");
-        var custom = mount == Mounts.Custom && BoneName.IsMatch(bone);
-        list.Add(new Pick
+        if (Num(e, "x", -1) is var i and >= 0 && i < mixes.Count && list.All(p => p.Mix == null))
         {
-          Pack = pack,
-          Mount = custom || mounts.Contains(mount) ? mount : "",
-          Bone = custom ? bone : null,
-          At = custom ? Vec(e, "a", MaxSpot) : null,
-          Rot = custom ? Vec(e, "r", 360f) : null,
-          Offset = Vec(e, "o", 0.5f),
-          Turn = Vec(e, "t", 360f),
-          Rest = !custom && Num(e, "f", 0) == 1f ? true : null,
-          Scale = Math.Clamp(Num(e, "s", 1f), 0.3f, 3f),
-          PaintAs = Paints.Valid(paint) ? paint : "",
-          // Step 2: the piece's own body part number (checked free on this PC's unit when it goes on).
-          N = Num(e, "n", -1) is var n and >= 0 and < 32 && Math.Abs(n - Math.Round(n)) < 1e-3 ? (int)Math.Round(n) : null,
-        });
+          // the mix's first helmet, then the others (Picks.Follow finds the head under it)
+          pick.Mix = mixes[(int)i].Where(p => p.Pack != pick.Pack || p.Under != null).Select(p => p.Plain()).Prepend(pick.Plain()).ToList();
+        }
+        list.Add(pick);
       }
       // A variant's empty list: none on that variant while its unit type has pieces.
       if (list.Count > 0 || unit.Name.Contains('|'))
@@ -303,6 +340,74 @@ internal static class Share
       }
     }
     return units;
+  }
+
+  const int MaxMixes = 64;
+
+  /// <summary>One piece of the text; null when it has no plain pack id.</summary>
+  static Pick? Read(JsonElement e, HashSet<string> mounts)
+  {
+    var pack = Str(e, "p");
+    if (!PackId.IsMatch(pack))
+    {
+      return null;
+    }
+    var mount = Str(e, "m");
+    var paint = Str(e, "c");
+    // 0.4.0: a clicked spot names its bone; without a plain bone name it goes on the piece's default mount.
+    var bone = Str(e, "b");
+    var custom = mount == Mounts.Custom && BoneName.IsMatch(bone);
+    return new Pick
+    {
+      Pack = pack,
+      Mount = custom || mounts.Contains(mount) ? mount : "",
+      Bone = custom ? bone : null,
+      At = custom ? Vec(e, "a", MaxSpot) : null,
+      Rot = custom ? Vec(e, "r", 360f) : null,
+      Offset = Vec(e, "o", 0.5f),
+      Turn = Vec(e, "t", 360f),
+      Rest = !custom && Num(e, "f", 0) == 1f ? true : null,
+      Scale = Math.Clamp(Num(e, "s", 1f), 0.3f, 3f),
+      PaintAs = Paints.Valid(paint) ? paint : "",
+      // Step 2: the piece's own body part number (checked free on this PC's unit when it goes on).
+      N = Num(e, "n", -1) is var n and >= 0 and < 32 && Math.Abs(n - Math.Round(n)) < 1e-3 ? (int)Math.Round(n) : null,
+    };
+  }
+
+  /// <summary>A mix's other helmets, a head ("h":1) under the helmet before it.</summary>
+  static List<Pick> ReadMix(JsonElement e, HashSet<string> mounts)
+  {
+    var o = new List<Pick>();
+    if (e.ValueKind != JsonValueKind.Array)
+    {
+      return o;
+    }
+    string? helmet = null;
+    foreach (var x in e.EnumerateArray())
+    {
+      if (x.ValueKind != JsonValueKind.Object || Read(x, mounts) is not { } p)
+      {
+        continue;
+      }
+      if (Num(x, "h", 0) == 1f)
+      {
+        if (helmet != null && o.All(y => y.Under != helmet))
+        {
+          p.Under = helmet;
+          o.Add(p);
+        }
+      }
+      else if (o.Count(y => y.Under == null) < Mix.Max - 1 && o.All(y => y.Under != null || y.Pack != p.Pack))
+      {
+        helmet = p.Pack;
+        o.Add(p);
+      }
+      else
+      {
+        helmet = null;
+      }
+    }
+    return o;
   }
 
   static string Str(JsonElement e, string name) =>

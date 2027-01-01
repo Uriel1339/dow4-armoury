@@ -114,6 +114,9 @@ internal sealed class Pack
   /// <summary>Materials that always paint as the piece's own pair, never the part under it (part.json "own_materials",
   /// Dec 21, Andreas: the SM2 pad's icon zone coloured apart from the pad).</summary>
   public string[] OwnMaterials = Array.Empty<string>();
+
+  /// <summary>Materials whose colour comes from albedo.png (part.json "own_colours"), besides the unpainted ones (Natural).</summary>
+  public string[] OwnColours = Array.Empty<string>();
   /// <summary>Zones that look like another one until they are painted themselves: material -> the one it follows (part.json
   /// "follows"; Dec 31, CommissarMoth: the "I" on the Deathwatch pads apart from the trim, without changing pads painted
   /// before that). PartNumbers.Follow.</summary>
@@ -200,8 +203,6 @@ internal sealed class Pack
   Texture2D? _baseTex, _maskTex, _normalTex, _fxTex, _nuvTex;
   readonly float[] _lo = new float[3], _hi = new float[3];
 
-  internal static string Root => Path.Combine(Path.GetDirectoryName(typeof(Plugin).Assembly.Location)!, "parts");
-
   /// <summary>The pack a part.json turns ("" none); a plain folder name only.</summary>
   static string TurnIn(JsonElement root)
   {
@@ -220,7 +221,7 @@ internal sealed class Pack
     {
       using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "part.json")));
       var of = TurnIn(doc.RootElement);
-      return of != "" && !File.Exists(Path.Combine(Path.GetDirectoryName(folder)!, of, "LOD0.glb"));
+      return of != "" && !File.Exists(Path.Combine(PackFolders.Of(of), "LOD0.glb"));
     }
     catch (Exception)
     {
@@ -259,6 +260,9 @@ internal sealed class Pack
       p.OwnMaterials = r.TryGetProperty("own_materials", out var om) && om.ValueKind == JsonValueKind.Array
         ? om.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString() ?? "").Where(x => x != "").ToArray()
         : Array.Empty<string>();
+      p.OwnColours = r.TryGetProperty("own_colours", out var oc) && oc.ValueKind == JsonValueKind.Array
+        ? oc.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString() ?? "").ToArray()
+        : Array.Empty<string>();
       p.Follows = Names(r, "follows");
       p.ZoneNames = Names(r, "zone_names");
       if (r.TryGetProperty("fits_m", out var fm) && fm.ValueKind == JsonValueKind.Array && fm.GetArrayLength() == 3)
@@ -282,6 +286,12 @@ internal sealed class Pack
       {
         p.ReplacesBones = rb.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x != "").ToArray();
       }
+      // a whole figure keeps the unit's own weapon: the share from which a triangle counts, and the bones that don't (Dec 31)
+      if (r.TryGetProperty("replaces_except", out var re) && re.ValueKind == JsonValueKind.Array)
+      {
+        p.ReplacesExcept = re.EnumerateArray().Select(x => x.GetString() ?? "").Where(x => x != "").ToArray();
+        p.ReplacesShare = r.TryGetProperty("replaces_share", out var rs) && rs.ValueKind == JsonValueKind.Number ? rs.GetSingle() : 0.5f;
+      }
       if (r.TryGetProperty("skin", out var sk) && sk.ValueKind == JsonValueKind.Object)
       {
         p.Skin = ReadSkin(sk);
@@ -297,7 +307,7 @@ internal sealed class Pack
         {
           shift = sm.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.Number ? x.GetSingle() : 0f).ToArray();
         }
-        p.Files = folder = Path.Combine(Path.GetDirectoryName(folder)!, p.TurnOf);
+        p.Files = folder = PackFolders.Of(p.TurnOf);
       }
       p.TwoSided = r.TryGetProperty("two_sided", out var ts) && ts.ValueKind == JsonValueKind.True;
       p.Cutout = r.TryGetProperty("cutout", out var co) && co.ValueKind == JsonValueKind.Number ? Math.Clamp(co.GetSingle(), 0f, 1f) : 0f;
@@ -357,6 +367,21 @@ internal sealed class Pack
     p.PrepareMaterials();
     p.PrepareSurface();
     return offMain ? p : p.Finish();
+  }
+
+  /// <summary>LOD0's area in square metres.</summary>
+  internal double Surface()
+  {
+    double sum = 0;
+    var (v, t) = (Lod0.Pos, Lod0.Tri);
+    for (var i = 0; i + 2 < t.Length; i += 3)
+    {
+      int a = t[i] * 3, b = t[i + 1] * 3, c = t[i + 2] * 3;
+      double ux = v[b] - v[a], uy = v[b + 1] - v[a + 1], uz = v[b + 2] - v[a + 2], wx = v[c] - v[a], wy = v[c + 1] - v[a + 1], wz = v[c + 2] - v[a + 2];
+      double nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
+      sum += Math.Sqrt(nx * nx + ny * ny + nz * nz) / 2;
+    }
+    return sum;
   }
 
   /// <summary>LOD0's extent (Finish makes Bounds of it).</summary>
@@ -607,7 +632,7 @@ internal sealed class Pack
     }
     var look = Materials.Select(Look).ToArray();
     var glass = Materials.Select(x => x.StartsWith("glass") ? (byte)54 : (byte)0).ToArray();
-    var own = Albedo.Length == n * 4 ? Materials.Select(Natural).ToArray() : new bool[Materials.Length];
+    var own = Albedo.Length == n * 4 ? Materials.Select(m => Natural(m) || OwnColours.Contains(m)).ToArray() : new bool[Materials.Length];
     var cut = Cutout > 0f && Albedo.Length == n * 4;
     var bc = new byte[n * 4];
     var mk = new byte[n * 4];

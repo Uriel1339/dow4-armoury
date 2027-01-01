@@ -39,7 +39,7 @@ namespace DoW4.Armoury;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.armoury";
-  public const string Version = "0.5.10";
+  public const string Version = "0.6.0";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -262,12 +262,9 @@ internal static class Bridge
       case "undo": return PieceUndo.Undo() + "\n" + PieceUndo.State();
       case "redo": return PieceUndo.Redo() + "\n" + PieceUndo.State();
       case "history": PieceUndo.Look(); return PieceUndo.State();
+      case "folders": return PackFolders.Describe();
       case "packs":
-        if (!Directory.Exists(Pack.Root))
-        {
-          return "no folder " + Pack.Root;
-        }
-        return string.Join("\n", Directory.GetDirectories(Pack.Root).Select(d => Path.GetFileName(d) + (Packs.ContainsKey(Path.GetFileName(d)) ? " (loaded)" : "")));
+        return string.Join("\n", PackFolders.All().Select(d => Path.GetFileName(d) + (Packs.ContainsKey(Path.GetFileName(d)) ? " (loaded)" : "")));
       case "hovershade":
         // hovershade on|off|info: the grey hover on piece parts (HoverShade); test <piece id>|off: that piece as hovered
         if (a.Length > 2 && a[1] == "test")
@@ -292,7 +289,7 @@ internal static class Bridge
       {
         // allowed [archetype]: the pieces the panel offers on that unit type (default the one on show) and the rest
         var arch = a.Length > 1 ? a[1] : Picks.Archetype();
-        var all = Directory.GetDirectories(Pack.Root).Select(Path.GetFileName).OfType<string>().OrderBy(x => x).ToArray();
+        var all = PackFolders.All().Select(Path.GetFileName).OfType<string>().OrderBy(x => x).ToArray();
         return $"on {(arch == "" ? "(none)" : arch)}: offered [{string.Join(", ", all.Where(id => Picks.Allowed(id, arch)))}]; not offered [{string.Join(", ", all.Where(id => !Picks.Allowed(id, arch)))}]";
       }
       case "load":
@@ -300,7 +297,7 @@ internal static class Bridge
         Picks.Forget(a[1]);
         Picks.Rescan();
         var t = System.Diagnostics.Stopwatch.StartNew();
-        var p = Pack.Load(Path.Combine(Pack.Root, a[1]));
+        var p = Pack.Load(PackFolders.Of(a[1]));
         Packs[a[1]] = p;
         return $"{p.Id} '{p.Name}' mount {p.Mount}, map {p.Size}, {p.Lod0.Vertices} vertices, {p.Lod0.Tri.Length / 3} triangles, materials [{string.Join(", ", p.Materials)}]"
           + (p.Problems != "" ? "; problems: " + p.Problems : "") + $" ({t.ElapsedMilliseconds} ms)";
@@ -661,8 +658,22 @@ internal static class Bridge
         }
         return $"look fix {(Mounts.LookFix ? "on" : "off")}; " + Bake.All();
       }
+      case "wearmaps":
+        // wearmaps <folder>: the unit's part and wear maps and every piece's matched one, as PNG
+        return WearMatch.SaveMaps(Mounts.FirstBaker?._modelData, a.Length > 1 ? a[1] : Dir);
       case "wearstats":
         return WearMatch.Stats(Mounts.TypeNames());
+      case "weardetail":
+        // weardetail [scratches streaks specks hidden]: how much each counts in the pieces' wear (WearDetail), then bakes again
+        if (a.Length > 4)
+        {
+          (WearDetail.Scratches, WearDetail.Streaks, WearDetail.Specks, WearDetail.Hidden) = (F(a, 1), F(a, 2), F(a, 3), F(a, 4));
+        }
+        foreach (var m in Mounts.List.Where(m => m.Alive))
+        {
+          Bake.Release(m);
+        }
+        return $"scratches {WearDetail.Scratches}, streaks {WearDetail.Streaks}, specks {WearDetail.Specks}, hidden {WearDetail.Hidden}; {WearMatch.Times} matched in {WearMatch.Milliseconds} ms, {WearDetail.Count} details in {WearDetail.Milliseconds} ms of it; " + Bake.All();
       case "wearfrom":
         // wearfrom auto|armour|part [more]: whose wear a piece takes (put the piece on again)
         WearMatch.From = a.Length > 1 ? a[1] : "auto";
@@ -676,23 +687,13 @@ internal static class Bridge
         }
         return $"wear from {WearMatch.From}, more than {WearMatch.DirtMore}\n" + Bake.All();
       case "wearmatch":
-      {
-        // wearmatch [rgba modes]: how WearMatch matches each wear map channel (m own value, o occlusion, n noise, - as
-        // made), then bakes again
-        if (a.Length > 1)
+        // wearmatch on|off: the pieces' wear matched to the unit's, or their own as made; then bakes again
+        WearMatch.On = a.Length < 2 || a[1] != "off";
+        foreach (var m in Mounts.List.Where(m => m.Alive))
         {
-          if (a[1].Length != 4 || a[1].Any(ch => "mon-".IndexOf(ch) < 0))
-          {
-            return "error: four of m o n - (R G B A), e.g. moo-";
-          }
-          WearMatch.Modes = a[1];
-          foreach (var m in Mounts.List.Where(m => m.Alive))
-          {
-            Bake.Release(m);
-          }
+          Bake.Release(m);
         }
-        return $"wear match {WearMatch.Modes}; " + Bake.All();
-      }
+        return $"wear match {WearMatch.On}; " + Bake.All();
       case "rprops":
         // rprops: the body's and the pieces' renderer settings and the body's property block (LookCheck)
         return LookCheck.Props();
@@ -751,6 +752,58 @@ internal static class Bridge
           return $"position map {BakeSpace.PosMap}\n" + Bake.All();
         }
         return $"position map {BakeSpace.PosMap}";
+      case "mix":
+        // mix [on|off|add <id>|show <id>|remove <id>|random <n> <id prefix>]: the squad's mixed helmets (Mix)
+        switch (a.Length > 1 ? a[1] : "")
+        {
+          case "on":
+            Picks.StartMix();
+            break;
+          case "off":
+            Picks.EndMix();
+            break;
+          case "add":
+            Picks.AddHelmet(a[2], Picks.MixCarrier() ?? throw new InvalidOperationException("no mix on show"));
+            break;
+          case "show":
+            Picks.ShowHelmet(a[2]);
+            break;
+          case "remove":
+            Picks.RemoveHelmet(a[2]);
+            break;
+          case "random":
+            Picks.RandomMix(Picks.Available().Where(x => x.StartsWith(a[3], StringComparison.Ordinal)).ToArray(), (int)F(a, 2));
+            break;
+        }
+        Panel.Refresh();
+        return Mix.Describe();
+      case "lists":
+        // lists [save <name>|use <name>|all <name>|drop <name>]: the saved helmet lists (HelmetLists)
+        if (a.Length > 2)
+        {
+          var called = string.Join(' ', a.Skip(2));
+          if (a[1] == "save")
+          {
+            HelmetLists.Add(called, Picks.MixCarrier() ?? throw new InvalidOperationException("no mix on show"), Picks.Archetype());
+          }
+          else if (HelmetLists.All.FirstOrDefault(l => l.Name == called) is { } list)
+          {
+            switch (a[1])
+            {
+              case "use":
+                Picks.UseList(list);
+                break;
+              case "all":
+                Picks.UseListOnAll(list);
+                break;
+              case "drop":
+                HelmetLists.Delete(list);
+                break;
+            }
+          }
+          Panel.Refresh();
+        }
+        return HelmetLists.Describe() + (Picks.LastSwap != "" ? "\n" + Picks.LastSwap : "") + "\nto show once: " + string.Join(", ", Picks.Unmeasured());
       case "battle":
         // battle [status|units|probe|recipes|kinds|hide|on|off|reset|perf|puton|takeoff]: battle pieces (BattleUnits)
         return BattleUnits.Bridge(a);

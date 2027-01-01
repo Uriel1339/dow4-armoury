@@ -2,7 +2,7 @@
   <PropertyGroup>
     <AssemblyName>DoW4.Armoury</AssemblyName>
     <RootNamespace>DoW4.Armoury</RootNamespace>
-    <Version>0.5.10</Version>
+    <Version>0.6.0</Version>
     <Product>DoW4 Armoury</Product>
   </PropertyGroup>
 
@@ -19,6 +19,8 @@
     <Reference Include="KingArt.Kaos.DoW.ClientApi.Public"><HintPath>$(Interop)\KingArt.Kaos.DoW.ClientApi.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="KingArt.Input.Public"><HintPath>$(Interop)\KingArt.Input.Public.dll</HintPath><Private>false</Private></Reference>
     <!-- Which battle slot a unit belongs to (Others: armies another mod draws). -->
+    <Reference Include="KingArt.Vectrics.Public"><HintPath>$(Interop)\KingArt.Vectrics.Public.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="KingArt.GameLib.Public"><HintPath>$(Interop)\KingArt.GameLib.Public.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="Dow4.Entities"><HintPath>$(Interop)\Dow4.Entities.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 
@@ -26,7 +28,14 @@
     <!-- Dec 23: package.ps1 builds into dist\build (its obj there): without this a later dev build also compiles that
          obj's generated attribute files (CS0579 duplicates). -->
     <Compile Remove="dist\**" />
+    <!-- Dev builds only: the battle animation readout. -->
+    <Compile Remove="BattlePuppet.cs" Condition="'$(PublicBuild)' == 'true'" />
+    <Reference Include="Dow4.Gameplay.Standalone" Condition="'$(PublicBuild)' != 'true'"><HintPath>$(Interop)\Dow4.Gameplay.Standalone.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
+
+  <PropertyGroup Condition="'$(PublicBuild)' != 'true'">
+    <DefineConstants>$(DefineConstants);DEVTOOLS</DefineConstants>
+  </PropertyGroup>
 
   <ItemGroup>
     <!-- The shared Mods in multiplayer menu (also in DoW4 Painter and DoW4 Beam Colours), from the dow4painter.com

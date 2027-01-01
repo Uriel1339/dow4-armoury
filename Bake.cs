@@ -414,17 +414,21 @@ internal static class WearMatch
   /// <summary>MinTexels in the samples read (Load).</summary>
   static int _min = MinTexels;
 
-  /// <summary>How each channel (R, G, B, A) is matched. 'm': by the piece's own value (its order kept: R, edge wear, sits
-  /// on its edges). 'o': ranked by the piece's ambient occlusion, the most hidden texels taking the unit's highest values.
-  /// 'n': ranked by a fixed noise (the unit's values spread evenly). '-': kept as made. Dec 24 in game: all four by the
-  /// piece's own value darkened the tops of SM2 helmets to brown (the made map's G and B rise with the up-facing normal,
-  /// so the unit's highest dirt and grime values all went on top). Compared on the Mk VIII (Ultramarines, then the Space
-  /// Wolves scheme): "moo-" came out as the stock helmet; "mo--" and "mon-" greyer, "mm--" a black top. A (dust, a
-  /// faint layer) stays as made. Dev bridge "wearmatch".</summary>
-  internal static string Modes = "moo-";
+  /// <summary>Dev bridge "wearmatch on|off". Which texels take the high values: Dec 24, by the piece's own value the tops of SM2 helmets
+  /// went brown (the made map's G and B rise with the up-facing normal), by occlusion the amounts came out as the stock helmet's;
+  /// Dec 31 by WearDetail (edges and scratches, hidden places with streaks and specks), so they also sit where the game's do.</summary>
+  internal static bool On = true;
 
   static IntPtr _for;
+  /// <summary>Per (part, material type) pair of the unit, 256 counts for each of R, G, B, A: all its texels, then (from 1024 on) the
+  /// hidden ones alone.</summary>
   static readonly Dictionary<int, int[]> Unit = new();
+
+  /// <summary>Dec 31: a unit texel is hidden from this value in the green channel (the shading), a piece's under this ambient occlusion.
+  /// The inside of the Intercessor's pauldron carries 150 to 190 of dirt and its face 6 to 60; a pad without an inside got the
+  /// inside's dirt on its face. Hidden and open texels are matched apart.</summary>
+  const int HiddenFrom = 90, HiddenUnder = 110;
+
   static readonly HashSet<string> Told = new();
 
   /// <summary>A texture's texels (row 0 at the bottom) through a temporary render texture, at w x h (point: sampled
@@ -497,17 +501,52 @@ internal static class WearMatch
       var key = ((c.r * 31 + 127) / 255) * 32 + (c.g * 31 + 127) / 255;
       if (!Unit.TryGetValue(key, out var hist))
       {
-        Unit[key] = hist = new int[1024];
+        Unit[key] = hist = new int[2048];
       }
       var f = fxs[t];
       hist[f.r]++;
       hist[256 + f.g]++;
       hist[512 + f.b]++;
       hist[768 + f.a]++;
+      if (f.g >= HiddenFrom)
+      {
+        hist[1024 + f.r]++;
+        hist[1280 + f.g]++;
+        hist[1536 + f.b]++;
+        hist[1792 + f.a]++;
+      }
     }
     _for = fx.Pointer;
     Plugin.Logger.LogInfo($"Armoury: unit wear map read for matching ({md.name}, {fw}x{fh} read at {w}x{h}, {Unit.Count} pairs, {read} ms reading, {clock.ElapsedMilliseconds} ms in all)");
     return true;
+  }
+
+  /// <summary>Dev bridge "wearmaps": the unit's part and wear maps as they are, and the matched map of each piece on show.</summary>
+  internal static string SaveMaps(ArmyPainterModelData? md, string dir)
+  {
+    var o = new List<string>();
+    void Save(string name, Texture? t)
+    {
+      if (t == null)
+      {
+        return;
+      }
+      var px = Read(t, t.width, t.height, false, true);
+      var tex = new Texture2D(t.width, t.height, TextureFormat.RGBA32, false, true);
+      tex.SetPixels32(px);
+      tex.Apply();
+      var path = System.IO.Path.Combine(dir, name + ".png");
+      System.IO.File.WriteAllBytes(path, ImageConversion.EncodeToPNG(tex));
+      UnityEngine.Object.Destroy(tex);
+      o.Add($"{path} {t.width}x{t.height}");
+    }
+    Save("unit-parts", md?._regionMaskTexture);
+    Save("unit-wear", md?._effectMaskTexture);
+    foreach (var m in Mounts.List)
+    {
+      Save("piece-" + m.Pack.Id, m.Data?._effectMaskTexture);
+    }
+    return string.Join("\n", o);
   }
 
   static int Count(int[] hist)
@@ -554,7 +593,7 @@ internal static class WearMatch
         {
           continue;
         }
-        sum ??= new int[1024];
+        sum ??= new int[2048];
         for (var i = 0; i < sum.Length; i++)
         {
           sum[i] += hist[i];
@@ -605,65 +644,134 @@ internal static class WearMatch
     return best;
   }
 
-  /// <summary>Texels in rising order: by occlusion (255 - ambient occlusion, the most hidden last), ties and the noise
-  /// order broken by a fixed hash of the texel, so the same piece always comes out the same.</summary>
-  static int[] Ranked(List<int> texels, byte[]? ao)
+  /// <summary>Texels in rising order of a value made for each (0 to about 3, in steps of a 20000th).</summary>
+  static int[] Order(List<int> texels, Func<int, float> value)
   {
-    var keys = new long[texels.Count];
-    var idx = texels.ToArray();
-    for (var i = 0; i < idx.Length; i++)
+    const int Bins = 65536;
+    var bin = new ushort[texels.Count];
+    var start = new int[Bins + 1];
+    for (var i = 0; i < bin.Length; i++)
     {
-      var hsh = unchecked((uint)idx[i] * 2654435761u);
-      hsh ^= hsh >> 15;
-      keys[i] = ((long)(ao != null ? 255 - ao[idx[i]] : 0) << 32) | hsh;
+      bin[i] = (ushort)Math.Clamp(value(texels[i]) * 20000f, 0, Bins - 1);
+      start[bin[i] + 1]++;
     }
-    Array.Sort(keys, idx);
-    return idx;
+    for (var b = 0; b < Bins; b++)
+    {
+      start[b + 1] += start[b];
+    }
+    var res = new int[bin.Length];
+    for (var i = 0; i < bin.Length; i++)
+    {
+      res[start[bin[i]]++] = texels[i];
+    }
+    return res;
+  }
+
+  /// <summary>What a texel is ranked by in a channel (0 R edges, 1 G shading, 2 B dirt, 3 A dust).</summary>
+  static Func<int, float> Rank(int c, Pack p, WearDetail.Maps d, List<int> texels, byte[]? ao)
+  {
+    float Hidden(int t) => ao != null ? WearDetail.Hidden * (255 - ao[t]) / 255f : 0f;
+    // the sharpest fiftieth of the edges counts as fully worn, whatever the piece's own map reaches
+    var hist = new int[256];
+    foreach (var t in texels)
+    {
+      hist[p.FxBytes[t * 4]]++;
+    }
+    int most = 255, above = 0;
+    while (most > 40 && (above += hist[most]) < texels.Count / 50)
+    {
+      most--;
+    }
+    float Edge(int t) => Math.Min(1f, p.FxBytes[t * 4] / (float)most);
+    return c switch
+    {
+      0 => t => Edge(t) * Edge(t) + WearDetail.Scratches * d.Scratch[t] / 255f,
+      1 => t => Hidden(t) + WearDetail.Streaks * d.Streak[t] / 255f,
+      2 => t => 0.5f * Hidden(t) + WearDetail.Specks * d.Speck[t] / 255f,
+      _ => t => WearDetail.Hidden + 0.5f * Edge(t) + WearDetail.Streaks * d.Streak[t] / 255f - Hidden(t),
+    };
   }
 
   /// <summary>The piece's wear map matched to the unit (a new texture for the mount to own); null when off, a game part,
   /// or nothing matched.</summary>
   internal static Texture2D? For(Mounted m, ArmyPainterModelBakerScope src) => For(m, src._modelData, null);
 
-  /// <summary>A unit histogram as 256 evenly spread values per channel: small enough for the recipe, close enough to match by.</summary>
+  /// <summary>A unit histogram as 128 evenly spread values per channel for its open texels, then the same for its hidden ones (0 to
+  /// 255 each: small enough for the recipe, close enough to match by).</summary>
   static byte[] Spread(int[] hist)
   {
     var res = new byte[1024];
-    for (var c = 0; c < 4; c++)
+    for (var part = 0; part < 2; part++)
     {
-      double total = 0, below = 0;
-      for (var v = 0; v < 256; v++)
+      var h = Half(hist, part == 1);
+      for (var c = 0; c < 4; c++)
       {
-        total += hist[c * 256 + v];
-      }
-      var u = 0;
-      for (var i = 0; i < 256; i++)
-      {
-        while (u < 255 && (below + hist[c * 256 + u]) / total < (i + 0.5) / 256)
+        double total = 0, below = 0;
+        for (var v = 0; v < 256; v++)
         {
-          below += hist[c * 256 + u];
-          u++;
+          total += h[c * 256 + v];
         }
-        res[c * 256 + i] = (byte)u;
+        var u = 0;
+        for (var i = 0; i < 128; i++)
+        {
+          while (u < 255 && (below + h[c * 256 + u]) / total < (i + 0.5) / 128)
+          {
+            below += h[c * 256 + u];
+            u++;
+          }
+          res[part * 512 + c * 128 + i] = (byte)u;
+        }
       }
     }
     return res;
   }
 
-  static int[]? Gather(string text)
+  /// <summary>The counts of a pair's hidden or open texels; all of them when that half is too small to go by.</summary>
+  static int[] Half(int[] hist, bool hidden)
   {
-    var px = Convert.FromBase64String(text);
+    var res = new int[1024];
+    var n = 0;
+    for (var i = 0; i < 1024; i++)
+    {
+      res[i] = hidden ? hist[1024 + i] : hist[i] - hist[1024 + i];
+      n += i < 256 ? res[i] : 0;
+    }
+    if (n < _min)
+    {
+      Array.Copy(hist, res, 1024);
+    }
+    return res;
+  }
+
+  /// <summary>Spread read back: open and hidden counts. A recipe from before 0.6.0 (no mark) has one list of 256 a channel for both.</summary>
+  static (int[] Open, int[] Hidden)? Gather(string text)
+  {
+    var old = !text.StartsWith(Mark, StringComparison.Ordinal);
+    var px = Convert.FromBase64String(old ? text : text[Mark.Length..]);
     if (px.Length != 1024)
     {
       return null;
     }
-    var hist = new int[1024];
+    var (open, hidden) = (new int[1024], new int[1024]);
     for (var i = 0; i < 1024; i++)
     {
-      hist[i / 256 * 256 + px[i]]++;
+      if (old)
+      {
+        open[i / 256 * 256 + px[i]]++;
+      }
+      else
+      {
+        (i < 512 ? open : hidden)[i % 512 / 128 * 256 + px[i]]++;
+      }
     }
-    return hist;
+    return (open, old ? open : hidden);
   }
+
+  const string Mark = "2:";
+
+  /// <summary>Pieces matched and the time it took, WearDetail's part included (dev bridge "weardetail").</summary>
+  internal static long Milliseconds;
+  internal static int Times;
 
   /// <summary>md: the unit's model data. kept: the unit's wear per material as the Painter wrote it down (battles, Dec 29: they painted
   /// with the piece's own wear map, which buried helmets in dirt); null: read from md.</summary>
@@ -674,7 +782,7 @@ internal static class WearMatch
       m.Wear = null;
     }
     var p = m.Pack;
-    if (!Mounts.LookFix || GameParts.Owns(p.Id) || p.FxBytes.Length != p.Size * p.Size * 4 || p.Mat.Length != p.Size * p.Size)
+    if (!On || !Mounts.LookFix || GameParts.Owns(p.Id) || p.FxBytes.Length != p.Size * p.Size * 4 || p.Mat.Length != p.Size * p.Size)
     {
       return null;
     }
@@ -684,11 +792,7 @@ internal static class WearMatch
       {
         return null;
       }
-      var modes = Modes.Length == 4 ? Modes : "moo-";
-      if (modes == "----")
-      {
-        return null;
-      }
+      var clock = System.Diagnostics.Stopwatch.StartNew();
       var px = (byte[])p.FxBytes.Clone();
       var ao = p.Ao.Length == p.Mat.Length ? p.Ao : null;
       var matched = new List<string>();
@@ -703,85 +807,62 @@ internal static class WearMatch
           asOne[z + 1] = o + 1;
         }
       }
-      var mine = new int[1024];
-      var lut = new byte[1024];
-      var texels = new List<int>();
+      var halves = (Open: new List<int>(), Hidden: new List<int>());
       for (var j = 0; j < p.Materials.Length; j++)
       {
         var name = p.Materials[j];
         var asName = remap != null && remap.TryGetValue(name, out var to) ? to : name;
         var k = Array.IndexOf(m.TypeNames, asName);
-        if (k < 0 || (kept == null ? Source(m, k) : kept.TryGetValue(asName, out var text) ? Gather(text) : null) is not { } unit)
+        var source = kept == null && k >= 0 ? Source(m, k) : null;
+        (int[] Open, int[] Hidden)? Wanted() => source != null ? (Half(source, false), Half(source, true))
+          : kept != null && kept.TryGetValue(asName, out var text) ? Gather(text) : null;
+        if (k < 0 || Wanted() is not { } unit)
         {
           continue;
         }
         if (kept == null)
         {
-          (m.Wear ??= new Dictionary<string, string>())[asName] = Convert.ToBase64String(Spread(unit));
+          (m.Wear ??= new Dictionary<string, string>())[asName] = Mark + Convert.ToBase64String(Spread(source!));
         }
-        Array.Clear(mine, 0, mine.Length);
-        texels.Clear();
+        halves.Open.Clear();
+        halves.Hidden.Clear();
         for (var t = 0; t < p.Mat.Length; t++)
         {
-          if (asOne[p.Mat[t]] != j + 1)
+          if (asOne[p.Mat[t]] == j + 1)
           {
-            continue;
+            (ao != null && ao[t] < HiddenUnder ? halves.Hidden : halves.Open).Add(t);
           }
-          texels.Add(t);
-          mine[px[t * 4]]++;
-          mine[256 + px[t * 4 + 1]]++;
-          mine[512 + px[t * 4 + 2]]++;
-          mine[768 + px[t * 4 + 3]]++;
         }
-        var n = texels.Count;
-        if (n == 0)
+        if (halves.Open.Count + halves.Hidden.Count == 0)
         {
           continue;
         }
-        var total = (double)Count(unit);
-        int[]? byAo = null, byNoise = null;
-        for (var c = 0; c < 4; c++)
+        // Each half and channel on its own core (Jan 1: 200 ms for a pauldron one after the other): every job writes bytes of its own.
+        var detail = WearDetail.Of(p);
+        System.Threading.Tasks.Parallel.For(0, 8, job =>
         {
-          var mode = modes[c] == 'o' && ao == null ? 'n' : modes[c];
-          if (mode == 'm')
+          var (texels, hist) = job < 4 ? (halves.Open, unit.Open) : (halves.Hidden, unit.Hidden);
+          var c = job % 4;
+          if (texels.Count == 0)
           {
-            // each piece value goes to the unit value at the same place in its distribution (the middle of its own run)
-            double below = 0, ub = 0;
-            var u = 0;
-            for (var v = 0; v < 256; v++)
-            {
-              var mid = (below + mine[c * 256 + v] / 2.0) / n;
-              below += mine[c * 256 + v];
-              while (u < 255 && (ub + unit[c * 256 + u]) / total < mid)
-              {
-                ub += unit[c * 256 + u];
-                u++;
-              }
-              lut[c * 256 + v] = (byte)u;
-            }
-            foreach (var t in texels)
-            {
-              px[t * 4 + c] = lut[c * 256 + px[t * 4 + c]];
-            }
+            return;
           }
-          else if (mode is 'o' or 'n')
+          var total = (double)Count(hist);
+          // the piece's texels in rank order take the unit's values in rising order
+          var order = Order(texels, Rank(c, p, detail, texels, ao));
+          double below = 0;
+          var u = 0;
+          for (var r = 0; r < order.Length; r++)
           {
-            // the piece's texels in rank order take the unit's values in rising order
-            var order = mode == 'o' ? byAo ??= Ranked(texels, ao) : byNoise ??= Ranked(texels, null);
-            double ub = 0;
-            var u = 0;
-            for (var r = 0; r < n; r++)
+            var q = (r + 0.5) / order.Length;
+            while (u < 255 && (below + hist[c * 256 + u]) / total < q)
             {
-              var q = (r + 0.5) / n;
-              while (u < 255 && (ub + unit[c * 256 + u]) / total < q)
-              {
-                ub += unit[c * 256 + u];
-                u++;
-              }
-              px[order[r] * 4 + c] = (byte)u;
+              below += hist[c * 256 + u];
+              u++;
             }
+            px[order[r] * 4 + c] = (byte)u;
           }
-        }
+        });
         matched.Add(name);
       }
       if (matched.Count == 0)
@@ -791,6 +872,8 @@ internal static class WearMatch
       var tex = new Texture2D(p.Size, p.Size, TextureFormat.RGBA32, false, true) { name = $"Armoury_{p.Id}_APmaskA_matched", wrapMode = TextureWrapMode.Clamp };
       tex.LoadRawTextureData((Il2CppStructArray<byte>)px);
       tex.Apply(false, false);
+      Milliseconds += clock.ElapsedMilliseconds;
+      Times++;
       return tex;
     }
     catch (Exception e)

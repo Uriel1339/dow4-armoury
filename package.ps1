@@ -27,11 +27,15 @@
 #   .\package.ps1 -Notes changes.md   put a changelog above the release notes
 #   .\package.ps1 -ListOnly           only list which packs would ship (no build, no zip)
 #   .\package.ps1 -Out <folder>       everything written there instead of dist (a trial run; dist is only read)
+#   .\package.ps1 -UpdateFor 0.5.10   also dist\DoW4-Armoury-Update-<version>.zip, the small Update for that main file (0.6.0,
+#                                     PackFolders.cs): the new plugin and only the pieces that are new or changed since, in
+#                                     BepInEx\plugins\DoW4.Armoury.Update. Main file + Update = the full zip (checked below).
 param(
   [string]$Parts = "",
   [string]$GameDir = "C:\Program Files (x86)\Steam\steamapps\common\DawnOfWar4\DawnOfWar4",
   [string]$Notes = "",
   [string]$Out = "",
+  [string]$UpdateFor = "",
   [switch]$ListOnly
 )
 $ErrorActionPreference = "Stop"
@@ -283,7 +287,7 @@ function Get-GroupLine([string]$g) {
 
 # README.txt and CREDITS.txt with this version's groups.
 $groupText = ($first | ForEach-Object { Get-GroupLine $_ }) -join "`r`n"
-$readme = (Get-Content (Join-Path $root "package\README.txt") -Raw).Replace("{{VERSION}}", $version).Replace("{{PADS}}", [string]$optVersion["SM2 Pauldrons"]).Replace("{{GROUPS}}", $groupText)
+$readme = (Get-Content (Join-Path $root "package\README.txt") -Raw).Replace("{{VERSION}}", $version).Replace("{{MAIN}}", $(if ($UpdateFor) { $UpdateFor } else { $version })).Replace("{{PADS}}", [string]$optVersion["SM2 Pauldrons"]).Replace("{{GROUPS}}", $groupText)
 $credits = (Get-Content (Join-Path $root "package\CREDITS.txt") -Raw).Replace("{{VERSION}}", $version)
 if ($readme -match '\{\{') { throw "package\README.txt has a field package.ps1 doesn't fill" }
 $readmePath = Join-Path $build "README.txt"
@@ -424,6 +428,72 @@ $codeName = Split-Path $codeZip -Leaf
 Set-Content (Join-Path $dist "$codeName.sha256") "$codeHash  $codeName"
 Set-Content (Join-Path $dist "packs-$version.txt") (@("DoW4 Armoury ${version}: $summary", "") + $lines)
 
+# 0.6.0 (Andreas, Dec 31): the small Update beside a main file that stays on Nexus Mods. A piece goes in whole when one of its
+# files is new or changed, because the plugin takes a piece from one folder only.
+$updZip = ""
+if ($UpdateFor -ne "") {
+  $mainFile = Join-Path $released "DoW4-Armoury-$UpdateFor.zip"
+  if (-not (Test-Path $mainFile)) { throw "no ${mainFile}: put the uploaded main file there" }
+  if ([version]$UpdateFor -ge [version]$version) { throw "the main file $UpdateFor isn't older than $version" }
+  $sha = [Security.Cryptography.SHA256]::Create()
+  function Read-Hashes([string]$path, [string]$root) {
+    $h = @{}
+    $z = [IO.Compression.ZipFile]::OpenRead($path)
+    try {
+      foreach ($e in $z.Entries) {
+        if (-not $e.FullName.StartsWith("$root/parts/") -or $e.FullName -match '/parts/[^/]+\.txt$') { continue }
+        $s = $e.Open()
+        try { $h[$e.FullName.Substring("$root/parts/".Length)] = [BitConverter]::ToString($sha.ComputeHash($s)) } finally { $s.Dispose() }
+      }
+    }
+    finally { $z.Dispose() }
+    return $h
+  }
+  $was = Read-Hashes $mainFile $base
+  $full = Read-Hashes $zip $base
+  $gone = @($was.Keys | Where-Object { -not $full.ContainsKey($_) })
+  if ($gone.Count -gt 0) { throw "the main file $UpdateFor has files this version doesn't ($($gone[0])): an Update can't take pieces away, build a new main file" }
+  $newIds = @($full.Keys | Where-Object { $was[$_] -ne $full[$_] } | ForEach-Object { $_.Split("/")[0] } | Sort-Object -Unique)
+  $mz = [IO.Compression.ZipFile]::OpenRead($mainFile)
+  try {
+    $r = New-Object IO.StreamReader(($mz.Entries | Where-Object FullName -eq "$base/parts/packs-version.txt").Open())
+    try { $mainSetVersion = $r.ReadToEnd().Trim() } finally { $r.Dispose() }
+  }
+  finally { $mz.Dispose() }
+  $forPath = Join-Path $build "update-for.txt"
+  [IO.File]::WriteAllText($forPath, "$UpdateFor`r`n$mainSetVersion`r`n")
+  $upd = "$base.Update"
+  $updZip = Join-Path $dist "DoW4-Armoury-Update-$version.zip"
+  Remove-Item $updZip -Force -ErrorAction SilentlyContinue
+  $full_base = $base
+  $archive = [IO.Compression.ZipFile]::Open($updZip, [IO.Compression.ZipArchiveMode]::Create)
+  try {
+    $base = $upd
+    & $add $dll "$upd/DoW4.Armoury.dll"
+    & $add $readmePath "$upd/README.txt"
+    & $add $creditsPath "$upd/CREDITS.txt"
+    & $add $forPath "$upd/parts/update-for.txt"
+    & $add $packsPath "$upd/parts/packs-version.txt"
+    foreach ($p in $mainShip | Where-Object { $newIds -contains $_.Id }) { & $addPack $p }
+  }
+  finally {
+    $archive.Dispose()
+    $base = $full_base
+  }
+  # Main file + Update, piece by piece, must be the full zip.
+  $null = Read-ZipCheck $updZip
+  $new = Read-Hashes $updZip $upd
+  $newPieces = @($new.Keys | ForEach-Object { $_.Split("/")[0] } | Sort-Object -Unique)
+  $both = @{}
+  foreach ($k in $was.Keys) { if ($newPieces -notcontains $k.Split("/")[0]) { $both[$k] = $was[$k] } }
+  foreach ($k in $new.Keys) { $both[$k] = $new[$k] }
+  $off = @(@($both.Keys) + @($full.Keys) | Sort-Object -Unique | Where-Object { $both[$_] -ne $full[$_] })
+  if ($off.Count -gt 0) { throw "main file $UpdateFor + Update isn't the full ${version}: $($off.Count) files, e.g. $($off[0])" }
+  $updHash = (Get-FileHash $updZip -Algorithm SHA256).Hash.ToLower()
+  Set-Content (Join-Path $dist "$(Split-Path $updZip -Leaf).sha256") "$updHash  $(Split-Path $updZip -Leaf)"
+  Write-Host "update: $updZip ($([math]::Round((Get-Item $updZip).Length / 1MB, 1)) MB, for the main file $UpdateFor; $($newPieces.Count) pieces: $($newPieces -join ', '))"
+}
+
 $body = ""
 if ($Notes -ne "") { $body = (Get-Content $Notes -Raw).Trim() + "`n`n" }
 $groupList = ($first | ForEach-Object { Get-GroupLine $_ }) -join "`n"
@@ -452,6 +522,12 @@ $groupList
 
 Check a download in PowerShell with ``Get-FileHash <file>``.
 "@
+if ($updZip -ne "") {
+  # Nexus Mods keeps the main file; this version comes as the Update.
+  $updName = Split-Path $updZip -Leaf
+  $body = $body.Replace("- ``$zipName``: ``$zipHash``", "- ``$updName``: ``$updHash``").Replace("``BepInEx/plugins/DoW4.Armoury/DoW4.Armoury.dll``", "``DoW4.Armoury.dll``")
+  $body = $body.Replace("**Install:** extract the Nexus Mods zip into", "**Two files:** new here: the main file DoW4 Armoury $UpdateFor, then DoW4 Armoury Update $version. Already on ${UpdateFor}: only the Update. Older: both.`n`n**Install:** extract them into")
+}
 $body | Set-Content (Join-Path $dist "release-notes.md")
 
 Write-Host "zip:    $zip ($([math]::Round((Get-Item $zip).Length / 1MB, 1)) MB, Nexus Mods main file)"

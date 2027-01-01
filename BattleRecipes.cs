@@ -30,6 +30,9 @@ internal sealed class RecipePiece
   /// <summary>Paint inputs (Bake.Run): the library's material types, the body part per type, the remap and own number.</summary>
   public string[] Types = Array.Empty<string>();
   public int[] BodyOf = Array.Empty<int>();
+  /// <summary>BodyOf on the unit's other role: a trooper's piece on its sergeant takes the sergeant's helmet paint (his red
+  /// helmet is a body part of its own), and the other way round. Null: the same.</summary>
+  public int[]? Other;
   public Dictionary<string, string>? Remap;
   public int N = -1;
   /// <summary>The unit's wear per material type (WearMatch.Spread); null: a recipe from before 0.5.4, or a piece that keeps its own.</summary>
@@ -41,6 +44,18 @@ internal sealed class RecipePiece
   /// <summary>Nothing of it is drawn: a crest on a bare head, or a built-in toggle (it only hides parts of the unit). Never
   /// painted, needs no bone.</summary>
   internal bool Undrawn => Bare || GameParts.IsToggle(Pack);
+
+  /// <summary>This piece with the other role's paint.</summary>
+  internal RecipePiece Swapped()
+  {
+    if (Other == null)
+    {
+      return this;
+    }
+    var p = (RecipePiece)MemberwiseClone();
+    (p.BodyOf, p.Other) = (Other, BodyOf);
+    return p;
+  }
 }
 
 /// <summary>The unit's own triangles a piece hides (Hide.Rule as the Painter made it).</summary>
@@ -86,6 +101,8 @@ internal sealed class Recipe
   public string Instance = "";
   public string Prefab = "";
   public string When = "";
+  /// <summary>Mixed helmets: the helmet of the mix that was on show (Mix.TextOf).</summary>
+  public string? Helmet;
   public List<RecipePiece> Pieces = new();
 }
 
@@ -224,7 +241,7 @@ internal static class BattleRecipes
       _key = key;
       _since = now;
     }
-    var mounted = Mounts.List.Where(m => m.Alive && m.Model != null && m.Model.Pointer == model.Pointer && Picks.OnShow.ContainsKey(m.Pack.Id)).ToList();
+    var mounted = Mounts.List.Where(m => m.Alive && m.Model != null && m.Model.Pointer == model.Pointer && Picks.OnShow.ContainsKey(m.Pack.Id) && m.Pack.Id != Mix.Standard).ToList();
     // The bakes give the paint inputs (BodyOf): wait for them a few seconds.
     // (A toggle is never baked.)
     if (mounted.Any(m => m.Data == null && !GameParts.IsToggle(m.Pack.Id)) && now - _since < 6f)
@@ -239,15 +256,31 @@ internal static class BattleRecipes
     var archetype = parts.Length > 1 ? parts[1] : "";
     var variant = parts.Length > 2 ? parts[2] : "";
     var source = units.ContainsKey(rest) ? key : scheme + "|" + archetype;
-    var list = units.TryGetValue(source[(scheme.Length + 1)..], out var l) ? l : null;
+    var mix = Picks.MixCarrier();
+    var list = mix != null ? Picks.WornAs(source) : units.TryGetValue(source[(scheme.Length + 1)..], out var l) ? l : null;
     // Nothing moved since the last look (the same pieces, places, bakes and picks): nothing to write down.
     var print = Print(key, mounted, list);
     if (print == _print)
     {
       return;
     }
+    // One recipe per helmet of a mix; the ones of helmets no longer in it go.
+    var kept = mix == null ? new HashSet<string>() : Mix.Helmets(mix).Select(h => key + "#" + h.Pack).ToHashSet();
+    foreach (var k in All.Keys.Where(k => k.StartsWith(key + "#", StringComparison.Ordinal) && !kept.Contains(k)).ToList())
+    {
+      All.Remove(k);
+      Text.Remove(k);
+      _dirty = true;
+    }
+    if (mix != null)
+    {
+      All.Remove(key);
+      Text.Remove(key);
+      key += "#" + mix.Pack;
+    }
     if ((list == null || list.Count == 0) && mounted.Count == 0)
     {
+      _print = print;
       if (All.Remove(key))
       {
         Text.Remove(key);
@@ -258,7 +291,7 @@ internal static class BattleRecipes
     var binds = UnitBinds(model);
     var r = new Recipe
     {
-      V = Recipe.Now, Key = key, Source = source, Sig = Sig(list), Scheme = scheme, Archetype = archetype, Variant = variant,
+      V = Recipe.Now, Key = key, Source = source, Sig = Sig(list), Scheme = scheme, Archetype = archetype, Variant = variant, Helmet = mix != null && mix.Pack != Mix.Standard ? Mix.TextOf(mix) : null,
     };
     var inst = Mounts.Scene?._animation?._model;
     if (inst != null && !inst.WasCollected)
@@ -288,6 +321,10 @@ internal static class BattleRecipes
   }
 
   static long _print;
+
+  /// <summary>What a set of hide rules hides, as a short text.</summary>
+  internal static string Print(List<HideRecipe> rules) =>
+    Convert.ToHexString(System.Security.Cryptography.MD5.HashData(System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(rules, Json))));
 
   /// <summary>A cheap fingerprint of what a recipe is made from (the key, each piece's object, place, bake and paint
   /// inputs, the pick list).</summary>
@@ -320,9 +357,70 @@ internal static class BattleRecipes
         h = h * 31 + (m.Bare ? 1 : 0);
       }
       h = h * 31 + (list == null ? 0 : Sig(list).GetHashCode());
+      // Mixed helmets switched on or off: the same pieces, another recipe.
+      h = h * 31 + (Picks.MixCarrier()?.Pack.GetHashCode() ?? 0);
       return h;
     }
   }
+
+  /// <summary>A copied scheme fights with its pieces at once: the original's recipes under the copy's name, in place of
+  /// any it had. Recipes hold places and paint sources, no colours, so they fit any scheme with the same pieces.</summary>
+  internal static int Copy(string from, string to)
+  {
+    Reload();
+    var made = new List<Recipe>();
+    foreach (var r in All.Values.Where(r => r.Scheme == from))
+    {
+      var copy = JsonSerializer.Deserialize<Recipe>(JsonSerializer.Serialize(r, Json), Json)!;
+      copy.Scheme = to;
+      copy.Key = to + copy.Key[from.Length..];
+      copy.Source = to + copy.Source[from.Length..];
+      made.Add(copy);
+    }
+    if (made.Count == 0)
+    {
+      return 0;
+    }
+    foreach (var key in All.Where(kv => kv.Value.Scheme == to).Select(kv => kv.Key).ToList())
+    {
+      All.Remove(key);
+      Text.Remove(key);
+    }
+    foreach (var r in made)
+    {
+      All[r.Key] = r;
+    }
+    Save();
+    return made.Count;
+  }
+
+  /// <summary>A piece got another part number on a unit type (Picks.Separate): its recipes paint by the new one.</summary>
+  internal static void Renumber(string scheme, string archetype, string pack, int from, int to)
+  {
+    foreach (var p in All.Values.Where(r => r.Scheme == scheme && r.Archetype == archetype).SelectMany(r => r.Pieces).Where(p => p.Pack == pack && p.N == from))
+    {
+      p.N = to;
+      p.BodyOf = p.BodyOf.Select(b => b == from ? to : b).ToArray();
+      p.Other = p.Other?.Select(b => b == from ? to : b).ToArray();
+      _dirty = true;
+    }
+  }
+
+  /// <summary>After <see cref="Renumber"/>: the recipes still belong to those picks (only the numbers changed).</summary>
+  internal static void Resign(string scheme, string archetype, Func<string, List<Pick>?> picksOf)
+  {
+    foreach (var r in All.Values.Where(r => r.Scheme == scheme && r.Archetype == archetype && r.Helmet == null))
+    {
+      if (picksOf(r.Source) is { } list && Mix.Of(list) == null && list.Select(p => p.Pack).OrderBy(x => x).SequenceEqual(r.Pieces.Select(p => p.Pack).OrderBy(x => x)))
+      {
+        r.Sig = Sig(list);
+      }
+    }
+    Text.Clear();
+    _saveAt = Time.unscaledTime + 1f;
+  }
+
+  internal static bool Has(string scheme) => All.Values.Any(r => r.Scheme == scheme);
 
   static void Mark(float now, string what)
   {
@@ -338,11 +436,19 @@ internal static class BattleRecipes
   /// <summary>A pick list's text (the battle checks the recipe still matches it).</summary>
   internal static string Sig(List<Pick>? list) => list == null ? "" : JsonSerializer.Serialize(list.OrderBy(p => p.Pack, StringComparer.Ordinal).ToList());
 
+  /// <summary>That helmet of a mix was measured on this unit type.</summary>
+  internal static bool Knows(string scheme, string archetype, string helmet) =>
+    All.Values.Any(r => r.V == Recipe.Now && r.Helmet == helmet && r.Scheme == scheme && r.Archetype == archetype);
+
+  /// <summary>These very picks were measured on this unit type.</summary>
+  internal static bool KnowsList(string scheme, string archetype, string sig) =>
+    All.Values.Any(r => r.V == Recipe.Now && r.Sig == sig && r.Scheme == scheme && r.Archetype == archetype);
+
   static RecipePiece? Of(Mounted m, Transform model, Dictionary<IntPtr, Matrix4x4> binds)
   {
     var p = new RecipePiece
     {
-      Pack = m.Pack.Id, Skin = m.Pack.Skin != null, Bare = m.Bare, Types = m.TypeNames, BodyOf = m.BodyOf,
+      Pack = m.Pack.Id, Skin = m.Pack.Skin != null, Bare = m.Bare, Types = m.TypeNames, BodyOf = m.BodyOf, Other = PartNumbers.OtherRole(m),
       Remap = m.BakeRemap is { Count: > 0 } remap ? new Dictionary<string, string>(remap) : null, N = m.N, Wear = m.Wear,
     };
     if (m.Pack.Skin == null)
@@ -496,13 +602,15 @@ internal static class BattleRecipes
   /// unit uses is the variant's own when it has one, else the unit type's, as in the Painter. A recipe made from that
   /// list as it reads now wins (the same variant first); a recipe from an older version of the list is used for the
   /// pieces still picked (stale: the log says to open the Painter on it). Null: no pieces, or no recipe yet.
+  /// With mixed helmets <paramref name="choose"/> says which of the mix this unit wears.
   /// </summary>
-  internal static Recipe? Find(string scheme, string archetype, string model, string instance, string prefab, Func<string, Dictionary<string, List<Pick>>> picksOf, out string why)
+  internal static Recipe? Find(string scheme, string archetype, string model, string instance, string prefab, Func<string, Dictionary<string, List<Pick>>> picksOf, Func<List<Pick>, int> choose, out string why)
   {
     var units = picksOf(scheme);
     var candidates = All.Values.Where(r => r.Scheme == scheme && r.Archetype == archetype).ToList();
     var byModel = candidates.FirstOrDefault(r => r.Model != "" && r.Model == model && (r.Instance == "" || r.Instance == instance))
-      ?? candidates.FirstOrDefault(r => r.Prefab != "" && r.Prefab == prefab);
+      // (the Intercessor sergeant with a stalker bolt rifle is the trooper's prefab: he still goes by the sergeants' list)
+      ?? candidates.FirstOrDefault(r => r.Prefab != "" && r.Prefab == prefab && (model == "" || Picks.IsSergeant(r.Variant) == Picks.IsSergeant(model)));
     var unknown = false;
     if (byModel == null && candidates.FirstOrDefault(r => r.Model != "" && r.Model == model) is { } like)
     {
@@ -563,24 +671,44 @@ internal static class BattleRecipes
         : $"no pieces picked for {scheme}|{sourceKey}";
       return null;
     }
+    var mixed = Mix.Of(list);
+    if (mixed != null)
+    {
+      var helmets = Mix.Usable(mixed, archetype);
+      if (helmets.Count > 0)
+      {
+        list = Mix.As(list.Select(p => p.Copy()).ToList(), helmets[choose(helmets)].Pack);
+      }
+      list = Mix.Plain(list);
+      if (list.Count == 0)
+      {
+        why = "no pieces: this one keeps the standard helmet of the mix";
+        return null;
+      }
+    }
     var source = scheme + "|" + sourceKey;
     var sig = Sig(list);
     var key = scheme + "|" + archetype + (variant != "" ? "|" + variant : "");
-    var same = candidates.Where(r => r.Source == source && r.Sig == sig && r.V == Recipe.Now).ToList();
-    var found = same.FirstOrDefault(r => r.Key == key) ?? same.FirstOrDefault(r => byModel != null && r.Key == byModel.Key) ?? same.FirstOrDefault();
+    // Dec 30 (the sergeant of a mixed squad wore a blue helmet): his own role's recipes first, and with none of them a
+    // trooper's piece takes the sergeant's paint.
+    var sergeant = Picks.IsSergeant(variant != "" ? variant : model);
+    var same = candidates.Where(r => r.Source == source && r.Sig == sig && r.V == Recipe.Now).OrderByDescending(r => Picks.IsSergeant(r.Variant) == sergeant).ToList();
+    var found = same.FirstOrDefault(r => r.Key == key) ?? same.FirstOrDefault(r => byModel != null && r.Key == byModel.Key && Picks.IsSergeant(r.Variant) == sergeant) ?? same.FirstOrDefault();
     if (found != null)
     {
       why = $"recipe {found.Key}";
-      return found;
+      return ForRole(found, sergeant);
     }
     // The same pieces in the same places on another model of the unit: its bones are the same, so its recipe serves too.
-    if (candidates.Where(r => r.Sig == sig && r.V == Recipe.Now && r.Pieces.Count > 0).OrderBy(r => r.Key, StringComparer.Ordinal).FirstOrDefault() is { } twin)
+    if (candidates.Where(r => r.Sig == sig && r.V == Recipe.Now && r.Pieces.Count > 0).OrderByDescending(r => Picks.IsSergeant(r.Variant) == sergeant)
+      .ThenBy(r => r.Key, StringComparer.Ordinal).FirstOrDefault() is { } twin)
     {
       why = $"recipe {twin.Key}, for {sourceKey}";
-      return twin;
+      return ForRole(twin, sergeant);
     }
-    var old = candidates.Where(r => r.Source == source).OrderByDescending(r => r.When, StringComparer.Ordinal).FirstOrDefault();
-    if (Assemble(key, source, sig, list, candidates, scheme, archetype, variant) is { } made
+    var old = candidates.Where(r => r.Source == source).OrderByDescending(r => mixed == null ? 0 : r.Pieces.Count(p => list.Any(x => x.Pack == p.Pack)))
+      .ThenByDescending(r => r.When, StringComparer.Ordinal).FirstOrDefault();
+    if (Assemble(key, source, sig, list, candidates, scheme, archetype, variant, sergeant) is { } made
       && (made.Pieces.Count == list.Count || old == null || made.Pieces.Count > old.Pieces.Count(p => list.Any(x => x.Pack == p.Pack))))
     {
       why = $"recipe put together for {sourceKey} from the unit's other models ({made.Pieces.Count} of {list.Count} pieces)";
@@ -603,11 +731,10 @@ internal static class BattleRecipes
   /// <summary>A model whose set of pieces the Painter hasn't shown yet (a weapon variant dressed with Whole unit or
   /// Troopers): each piece as the unit's other models wear it (their bones are the same), first the ones with the very same
   /// pick (place, turn, size), then the newest. Null when none of them has any of the pieces.</summary>
-  static Recipe? Assemble(string key, string source, string sig, List<Pick> list, List<Recipe> candidates, string scheme, string archetype, string variant)
+  static Recipe? Assemble(string key, string source, string sig, List<Pick> list, List<Recipe> candidates, string scheme, string archetype, string variant, bool sergeant)
   {
     var pieces = new List<RecipePiece>();
     var when = "";
-    var sergeant = Picks.IsSergeant(variant);
     foreach (var p in list)
     {
       if (pieces.Any(x => x.Pack == p.Pack))
@@ -623,12 +750,26 @@ internal static class BattleRecipes
       {
         continue;
       }
-      pieces.AddRange(from.Pieces.Where(x => x.Pack == p.Pack));
+      pieces.AddRange(from.Pieces.Where(x => x.Pack == p.Pack).Select(x => Picks.IsSergeant(from.Variant) == sergeant ? x : x.Swapped()));
       when = string.CompareOrdinal(from.When, when) > 0 ? from.When : when;
     }
     return pieces.Count == 0 ? null : new Recipe
     {
       V = Recipe.Now, Key = key, Source = source, Sig = sig, Scheme = scheme, Archetype = archetype, Variant = variant, When = when, Pieces = pieces,
+    };
+  }
+
+  /// <summary>The recipe as it is, or with the other role's paint when a sergeant wears a trooper's or a trooper a sergeant's.</summary>
+  static Recipe ForRole(Recipe r, bool sergeant)
+  {
+    if (Picks.IsSergeant(r.Variant) == sergeant || r.Pieces.All(p => p.Other == null))
+    {
+      return r;
+    }
+    return new Recipe
+    {
+      V = r.V, Key = r.Key, Source = r.Source, Sig = r.Sig, Scheme = r.Scheme, Archetype = r.Archetype, Variant = r.Variant, Helmet = r.Helmet,
+      Model = r.Model, Instance = r.Instance, Prefab = r.Prefab, When = r.When, Pieces = r.Pieces.Select(p => p.Swapped()).ToList(),
     };
   }
 

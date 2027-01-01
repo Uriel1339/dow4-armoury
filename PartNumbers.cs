@@ -55,7 +55,9 @@ internal static class PartNumbers
   }
 
   /// <summary>The piece's own number: the pick's when it is still free on this unit and no other piece on show has it,
-  /// else the first free one, else a spare one (-1: not even that; the piece then bakes as body part 0, as before step 2).</summary>
+  /// else (Dec 31) the one the same piece has on another model of the unit, else the first one no piece of the unit has,
+  /// else the first free one on this model, else a spare one (-1: not even that; the piece then bakes as body part 0, as
+  /// before step 2).</summary>
   internal static int Assign(int? wanted, Mounted self)
   {
     var free = Free();
@@ -64,7 +66,14 @@ internal static class PartNumbers
     {
       return w;
     }
-    return free.FirstOrDefault(p => !taken.Contains(p), -1) is var n and >= 0 ? n : Spare(taken, self.Pack.OwnTypes(self.TypeNames, self.Remap));
+    var (mine, others) = Picks.Numbers(self.Pack.Id);
+    var open = free.Where(p => !taken.Contains(p)).ToList();
+    if (open.Count > 0)
+    {
+      return open.OrderBy(p => others.Contains(p) ? 2 : mine.Contains(p) ? 0 : 1).First(); // (a stable sort: the first of the best)
+    }
+    var own = self.Pack.OwnTypes(self.TypeNames, self.Remap);
+    return Spare(taken.Concat(others).ToHashSet(), own) is var n and >= 0 ? n : Spare(taken, own);
   }
 
   /// <summary>Dec 31 (Imperial555551: the visor of a helmet on the Infiltrator and the groin of its armour took each other's
@@ -166,6 +175,46 @@ internal static class PartNumbers
       }
     }
     return body;
+  }
+
+  /// <summary>What Choose would say with the piece on the unit's other role: the part under it is then the sergeant's
+  /// ("helmet" to "sergeant_helmet"), or the trooper's for a sergeant on show. Null when the unit has no such pair of parts,
+  /// or nothing changes.</summary>
+  internal static int[]? OtherRole(Mounted m)
+  {
+    const string Sergeant = "sergeant_";
+    if (m.Native < 0 || m.BodyOf.Length == 0)
+    {
+      return null;
+    }
+    var name = BodyName(m.Native);
+    var other = name.StartsWith(Sergeant, StringComparison.OrdinalIgnoreCase) ? name[Sergeant.Length..] : Sergeant + name;
+    var names = Mounts.Scene?._archetype?.BodyPartMapping;
+    var at = -1;
+    for (var i = 0; name != "" && names != null && i < names.Length && i < 32; i++)
+    {
+      if (string.Equals(names[i] ?? "", other, StringComparison.OrdinalIgnoreCase))
+      {
+        at = i;
+        break;
+      }
+    }
+    if (at < 0)
+    {
+      return null;
+    }
+    var (painted, selected) = Paint(Mounts.Scene?._modelTextureModifiers);
+    var own = m.Native;
+    try
+    {
+      m.Native = at;
+      var body = Choose(m, painted, selected);
+      return body.SequenceEqual(m.BodyOf) ? null : body;
+    }
+    finally
+    {
+      m.Native = own;
+    }
   }
 
   /// <summary>

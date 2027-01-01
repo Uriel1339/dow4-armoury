@@ -85,7 +85,10 @@ internal static partial class GameParts
     new("company-master-cloak-off", "spm_terminatorcpt", "Cloak", "No cloak (Company Master)", "Cloak: off", "Cloak: on", "cloak_front,cloak_back", null),
   };
 
-  static Toggle? ToggleOf(string id) => Toggles.FirstOrDefault(t => t.Id == id);
+  /// <summary>The unit's own helmet as one of a squad's mixed helmets (Mix): hides nothing, has no row of its own.</summary>
+  static readonly Toggle OwnHelmet = new(Mix.Standard, "", "Helmet", "Standard helmet", "", "", "", null);
+
+  static Toggle? ToggleOf(string id) => id == Mix.Standard ? OwnHelmet : Toggles.FirstOrDefault(t => t.Id == id);
 
   /// <summary>The toggles of this unit type, in the panel's order.</summary>
   internal static IEnumerable<Toggle> TogglesOn(string archetype) => Toggles.Where(t => Allowed(t.Id, archetype));
@@ -125,7 +128,7 @@ internal static partial class GameParts
     var a = Arch(archetype);
     if (ToggleOf(id) is { } t)
     {
-      return a == "" || Is(a, t.Unit);
+      return a == "" || t.Unit == "" || Is(a, t.Unit);
     }
     if (VariantOf(id) is { } v)
     {

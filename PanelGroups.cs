@@ -5,7 +5,7 @@ namespace DoW4.Armoury;
 /// <summary>
 /// Dec 23 (Andreas: "the dev of sm2 pauldrons and accessories right now is VERY long"): sub-groups for long groups, and
 /// the search box's matching. A group (or sub-group) with more than SplitAt pieces for the unit on show opens into
-/// sub-groups by the keys below: part.json "subgroup" ("Belts/Assault") when a pack has one, else from SM2 pack ids:
+/// sub-groups by the keys below (a short one too when all its packs name a sub-group): part.json "subgroup" ("Belts/Assault") when a pack has one, else from SM2 pack ids:
 /// SM2 Pauldrons by side, then SM2 class (or chapter); SM2 Accessories by kind (belts, backpacks, halos, tabards...),
 /// then class; SM2 Chest by class; SM2 Seals by where they sit. Any other long group goes in alphabetical runs.
 /// </summary>
@@ -35,7 +35,14 @@ internal static class PanelGroups
 
   static readonly Dictionary<string, string[]> Cache = new();
 
-  internal static void Forget(string id) => Cache.Remove(id);
+  /// <summary>The pieces whose own part.json says their sub-group.</summary>
+  static readonly HashSet<string> Named = new();
+
+  internal static void Forget(string id)
+  {
+    Cache.Remove(id);
+    Named.Remove(id);
+  }
 
   /// <summary>The piece's sub-group keys below its group, from the top ("Belts", "Assault"); empty when it has none.</summary>
   internal static string[] PathOf(string group, string id)
@@ -44,7 +51,12 @@ internal static class PanelGroups
     {
       return p;
     }
-    p = Own(id) ?? Derived(group, id);
+    var own = Own(id);
+    if (own != null)
+    {
+      Named.Add(id);
+    }
+    p = own ?? Derived(group, id);
     Cache[id] = p;
     return p;
   }
@@ -58,7 +70,7 @@ internal static class PanelGroups
     }
     try
     {
-      using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Pack.Root, id, "part.json")));
+      using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(PackFolders.Of(id), "part.json")));
       return doc.RootElement.TryGetProperty("subgroup", out var s) && s.ValueKind == JsonValueKind.String && s.GetString() is { Length: > 0 } text
         ? text.Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
         : null;
@@ -129,12 +141,13 @@ internal static class PanelGroups
   /// </summary>
   internal static List<(string Key, string[] Ids)>? Split(string group, string[] list, int level, Func<string, string> name)
   {
-    if (list.Length <= SplitAt)
+    // A short list splits too when its packs name their sub-groups themselves ("Original 3D Models": left shoulder, right shoulder).
+    if (list.Length <= SplitAt && !list.All(id => PathOf(group, id).Length >= level && Named.Contains(id)))
     {
       return null;
     }
     var keyed = list.GroupBy(id => PathOf(group, id).ElementAtOrDefault(level - 1) is { Length: > 0 } k ? k : "Other").ToList();
-    if (keyed.Count > 1)
+    if (keyed.Count > 1 || list.Length <= SplitAt)
     {
       return keyed.OrderBy(g => g.Key is "Others" or "Other" ? 2 : g.Key == "Chapters" ? 1 : 0).ThenBy(g => g.Key, StringComparer.Ordinal)
         .Select(g => (g.Key, g.ToArray())).ToList();

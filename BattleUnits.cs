@@ -139,6 +139,9 @@ internal static class BattleUnits
     {
       BattleSource.Tick();
       Run();
+#if DEVTOOLS
+      BattlePuppet.Tick();
+#endif
     }
     catch (Exception e)
     {
@@ -369,6 +372,13 @@ internal static class BattleUnits
     return true;
   }
 
+  /// <summary>The name of the model an entity shows; null without one.</summary>
+  internal static string? NameOf(int entity)
+  {
+    var all = ModelInstance.ModelFactory?.Value?.TryCast<ModelFactory>()?._entityIdToModelInstance;
+    return all != null && all.TryGetValue(entity, out var inst) && inst != null && !inst.WasCollected ? inst.Descriptor?.Identifier : null;
+  }
+
   /// <summary>The model factory's units: new ones looked at, reused or gone ones let go of.</summary>
   static void Poll(float now)
   {
@@ -379,6 +389,7 @@ internal static class BattleUnits
       _lastPoll = "no model factory";
       return;
     }
+    BattleMix.Remember();
     var seen = new HashSet<IntPtr>();
     var clock = System.Diagnostics.Stopwatch.StartNew();
     var added = 0;
@@ -499,7 +510,7 @@ internal static class BattleUnits
   {
     if (!Absent.TryGetValue(id, out var gone))
     {
-      Absent[id] = gone = GameParts.Owns(id) ? !GameParts.Captured(id) : !System.IO.Directory.Exists(System.IO.Path.Combine(Pack.Root, id));
+      Absent[id] = gone = GameParts.Owns(id) ? !GameParts.Captured(id) : !PackFolders.Has(id);
     }
     return gone;
   }
@@ -579,7 +590,8 @@ internal static class BattleUnits
     {
       u.Archetype = UnitTypes.Of(u.Archetype, chaos);
     }
-    var recipe = BattleRecipes.Find(u.Scheme, u.Archetype, d?.Identifier ?? "", d?.InstanceKey ?? "", d?.Reference?.AssetGUID ?? "", PicksOf, out var why);
+    var recipe = BattleRecipes.Find(u.Scheme, u.Archetype, d?.Identifier ?? "", d?.InstanceKey ?? "", d?.Reference?.AssetGUID ?? "", PicksOf,
+      helmets => BattleMix.Choose(u.Entity, u.Scheme + "|" + u.Archetype, Picks.IsSergeant(d?.Identifier ?? ""), helmets), out var why);
     u.Why = why;
     if (recipe == null || recipe.Pieces.Count == 0)
     {
@@ -689,9 +701,10 @@ internal static class BattleUnits
     u.Shrunk.Clear();
     var there = u.Pieces.Where(p => !p.Out).Select(p => p.Part).ToList();
     var rules = there.Where(p => p.Hide != null).Select(p => p.Hide!).ToList();
-    if (rules.Count > 0 && u.Recipe is { } recipe)
+    if (rules.Count > 0)
     {
-      u.Set = new BattleHideSet { Key = recipe.Key + "|" + recipe.When + "|" + string.Join(",", there.Select(p => p.Pack)), Rules = rules, Mute = rules.Any(x => x.Mute) };
+      // by what is hidden, not by the pieces: the helmets of a mix (and of any two units) that hide the same share the copies
+      u.Set = new BattleHideSet { Key = u.Archetype + "|" + BattleRecipes.Print(rules), Rules = rules, Mute = rules.Any(x => x.Mute) };
     }
     foreach (var name in there.SelectMany(p => p.Shrink ?? Array.Empty<string>()))
     {
@@ -799,6 +812,8 @@ internal static class BattleUnits
     // root bone here, and the unit sank by that bone's place (0.7 m down, 0.5 m forward) under pieces that were right.
     var roots = top.GetComponentsInChildren<SkinnedMeshRenderer>(true).Where(r => r.rootBone != null).Select(r => (Skin: r, Bone: r.rootBone.name)).ToList();
     var clock = System.Diagnostics.Stopwatch.StartNew();
+    // Dec 31: both calls empty the animator (AnimatorKeep).
+    var held = AnimatorKeep.Of(anim);
     AnimatorUtility.DeoptimizeTransformHierarchy(go);
     var whole = BonesOf(top);
     foreach (var n in missing.Where(n => !whole.ContainsKey(n)))
@@ -823,12 +838,13 @@ internal static class BattleUnits
         }
       }
     }
+    held?.Back(anim);
     var ms = clock.Elapsed.TotalMilliseconds;
     _exposed++;
     _exposeMs += ms;
     var kept = before.Count(x => x.T != null && !x.T.WasCollected);
     var under = before.Where(x => x.T != null && !x.T.WasCollected && x.T.parent != null && x.T.parent.Pointer != top.Pointer).Select(x => x.Name).ToList();
-    _exposeNote = $"{u.Archetype}: {missing.Count} bone(s) {ExposeMode} in {ms:F1} ms; the model's {before.Count} objects kept {kept}"
+    _exposeNote = $"{u.Archetype}: {missing.Count} bone(s) {ExposeMode} in {ms:F1} ms; the model's {before.Count} objects kept {kept}, {held?.Values ?? 0} animator value(s) put back"
       + (under.Count > 0 ? $", moved under bones: {string.Join(", ", under.Take(6))}" : "");
     Once("expose " + u.Archetype + ExposeMode, "Armoury: battle: " + _exposeNote + $" ({string.Join(", ", missing.Take(8))})");
     return true;
@@ -1690,6 +1706,7 @@ internal static class BattleUnits
     BattleHide.Clear();
     BattleSource.Clear();
     BattleLobby.Forget();
+    BattleMix.Clear();
     PicksCache.Clear();
     _battle = IntPtr.Zero;
     _on = false;
@@ -1868,10 +1885,24 @@ internal static class BattleUnits
         return string.Join("\n", Units.Values.OrderByDescending(u => u.HasPieces).ThenBy(u => u.Archetype).Take(n).Select(u =>
           $"{u.Entity} {u.Archetype} scheme {u.Scheme} '{u.Inst.Descriptor?.Identifier}' key {u.Inst.Descriptor?.InstanceKey}: {(u.HasPieces ? $"{u.Pieces.Count} piece(s), LOD {u.Lod}, {(u.Vis ? "shown" : "hidden")}, ready {u.Pieces.Count(p => p.Ready)}, {(u.On ? "hiding" : "stock parts on")}{(u.Left > 0f ? ", left the list" : "")}, swapped {u.Swapped.Count(x => x != null)}/{u.Swapped.Length}" : "stock")}; {u.Why}"));
       }
+      case "mix":
+        return BattleMix.Describe();
       case "probe":
         return Probe(a.Length > 2 ? a[2] : "");
       case "cloak":
         return Cloaked();
+#if DEVTOOLS
+      case "puppet":
+        // battle puppet [text] [n]: a unit's animation graph; battle puppet rebind|reset|reload [text]: tries on it
+        return BattlePuppet.Command(a);
+      case "keep":
+        AnimatorKeep.On = a.Length < 3 || a[2] != "off";
+        return $"animator values {(AnimatorKeep.On ? "put back" : "left emptied")}";
+      case "anim":
+        return BattlePuppet.Anim(a);
+      case "film":
+        return BattlePuppet.Film(a);
+#endif
       case "recipes":
         return BattleRecipes.Describe();
       case "kinds":
@@ -1924,7 +1955,11 @@ internal static class BattleUnits
         return "perf counters reset";
       case "puton":
         // battle puton <id>: the piece onto the Painter's unit on show, as the panel's button does (saved in the picks)
-        return a.Length > 2 ? $"on: {Picks.PutOn(a[2]).Pack.Id} {Picks.LastSwap}" : "battle puton <pack id>";
+        if (a.Length > 2)
+        {
+          Picks.PutOn(a[2]);
+        }
+        return $"picks on show: {string.Join(", ", Picks.OnShow.Keys)} {Picks.LastSwap}";
       case "takeoff":
         if (a.Length > 2)
         {

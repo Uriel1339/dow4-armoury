@@ -12,7 +12,7 @@ namespace DoW4.Armoury;
 /// Choices are kept per scheme and unit (Picks). The panel hides with the Studio panel (the Painter's scheme list and
 /// pop-ups) when DoW4 Painter is installed.
 /// </summary>
-internal static class Panel
+internal static partial class Panel
 {
   static readonly Color PanelColor = new(0.045f, 0.047f, 0.055f, 0.97f);
   static readonly Color FrameColor = new(0.55f, 0.45f, 0.25f, 0.8f);
@@ -145,6 +145,12 @@ internal static class Panel
       _dirty = true;
     }
     PutWaiting();
+    Picks.Separate();
+    if (Mix.Tick())
+    {
+      _selected = _selected == "" || Picks.Find(_selected) == null ? FirstPicked() : _selected;
+      _dirty = true;
+    }
     Picks.SaveNumbers();
     if (StudioHidden())
     {
@@ -170,8 +176,8 @@ internal static class Panel
     }
   }
 
-  /// <summary>The search box has the keyboard.</summary>
-  internal static bool Typing => _search != null && !_search.WasCollected && _search.isFocused && Shown;
+  /// <summary>The search box, or the box for a helmet list's name, has the keyboard.</summary>
+  internal static bool Typing => Shown && (_search != null && !_search.WasCollected && _search.isFocused || _listField != null && !_listField.WasCollected && _listField.isFocused);
 
   /// <summary>Every frame: the text typed is taken a moment after the last key (the rows are made again then), and while
   /// the box has the keyboard the game's keyboard is off (TypeGuard).</summary>
@@ -408,6 +414,7 @@ internal static class Panel
     {
       return;
     }
+    _nameFocus |= KeepName();
     for (var i = _body.childCount - 1; i >= 0; i--)
     {
       var child = _body.GetChild(i).gameObject;
@@ -428,7 +435,8 @@ internal static class Panel
     }
     if (_title != null && !_title.WasCollected)
     {
-      _title.text = Picks.OnShow.Count > 0 ? $"Armoury ({Picks.OnShow.Count} on)" : "Armoury";
+      var n = Picks.OnShow.Keys.Count(k => k != Mix.Standard);
+      _title.text = n > 0 ? $"Armoury ({n} on)" : "Armoury";
     }
     if (!_open)
     {
@@ -437,6 +445,10 @@ internal static class Panel
     if (_problem != "")
     {
       Wrap(_body, _problem, Gold);
+    }
+    if (PackFolders.Problem != "")
+    {
+      Wrap(_body, PackFolders.Problem, Gold);
     }
     if (Others.InPainter())
     {
@@ -463,6 +475,7 @@ internal static class Panel
       return;
     }
     ReachRow();
+    MixRows(ids);
     OnNow();
     if (_query != "")
     {
@@ -716,7 +729,8 @@ internal static class Panel
       return;
     }
     // the head under an open helmet goes with it, the toggles have rows of their own
-    var on = Picks.OnShow.Where(kv => kv.Value.Under == null && !GameParts.IsToggle(kv.Key)).Select(kv => kv.Key).ToList();
+    // (and a squad's mixed helmets)
+    var on = Picks.OnShow.Where(kv => kv.Value.Under == null && kv.Value.Mix == null && !GameParts.IsToggle(kv.Key)).Select(kv => kv.Key).ToList();
     if (on.Count > 0)
     {
       Label(Row(_body!, 18), "On this model", 13, Muted);
@@ -768,7 +782,7 @@ internal static class Panel
   /// <summary>A group's or sub-group's row: + / - and its name, and how many pieces it has (or how many are on).</summary>
   static void GroupRow(string name, string label, string[] ids, bool open, int level, Action click)
   {
-    var onCount = ids.Count(id => Picks.OnShow.ContainsKey(id));
+    var onCount = ids.Count(IsOn);
     var head = Row(_body!, level > 0 ? 26 : 28);
     if (level > 0)
     {
@@ -835,7 +849,7 @@ internal static class Panel
           continue;
         }
         var id = list[j];
-        var on = Picks.OnShow.ContainsKey(id);
+        var on = IsOn(id);
         var (img, label) = Btn(row, ShortName(SafeName(id)) + (id == _selected && on ? " (picked)" : ""), () => Toggle(id), 0, true, "Piece " + id);
         // a hero pauldron not read yet: greyed (GameParts.Note says which hero to show); Buzzsnap's pieces while they load
         label.color = on ? Gold : GameParts.Owns(id) && !GameParts.Captured(id) ? Muted : TextColor;
@@ -1037,7 +1051,7 @@ internal static class Panel
       else
       {
         Picks.PutOn(id);
-        _selected = id;
+        _selected = Picks.OnShow.ContainsKey(id) ? id : FirstPicked();
       }
     }
     catch (Exception e)
@@ -1363,17 +1377,21 @@ internal static class Panel
 
   // --- Unity UI pieces (as DoW4 Painter's Ui.cs) ---
 
+  /// <summary>The font most labels on screen have. Not TextMesh Pro's stock font (Liberation Sans), which a label without a font of its
+  /// own gets: the first label found was sometimes one of those (Dec 31), and the panels came up in it. Null while there are only
+  /// those: asked again later.</summary>
   static TMP_FontAsset? GameFont()
   {
+    var seen = new Dictionary<IntPtr, (TMP_FontAsset Font, int Count)>();
     foreach (var obj in Object.FindObjectsByType(Il2CppType.Of<TMP_Text>(), FindObjectsSortMode.None))
     {
       var t = obj.Cast<TMP_Text>();
-      if (t.isActiveAndEnabled && t.font != null)
+      if (t.isActiveAndEnabled && t.font is { } f && !f.name.StartsWith("Liberation", StringComparison.Ordinal))
       {
-        return t.font;
+        seen[f.Pointer] = (f, seen.TryGetValue(f.Pointer, out var had) ? had.Count + 1 : 1);
       }
     }
-    return null;
+    return seen.Count == 0 ? null : seen.Values.OrderByDescending(x => x.Count).First().Font;
   }
 
   internal static T Add<T>(GameObject go) where T : Component => go.AddComponent(Il2CppType.Of<T>()).Cast<T>();
@@ -1463,7 +1481,11 @@ internal static class Panel
     c.pressedColor = new Color(0.8f, 0.7f, 0.5f, 1f);
     c.selectedColor = Color.white;
     b.colors = c;
-    b.onClick.AddListener((UnityEngine.Events.UnityAction)click);
+    b.onClick.AddListener((UnityEngine.Events.UnityAction)(() =>
+    {
+      Mix.Touch();
+      click();
+    }));
     var label = Label(r, text, small ? 12 : 15, TextColor);
     label.alignment = TextAlignmentOptions.Center;
     label.fontStyle = FontStyles.UpperCase;

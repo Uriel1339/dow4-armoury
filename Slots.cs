@@ -61,7 +61,7 @@ internal static class Slots
     {
       try
       {
-        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Pack.Root, id, "part.json")));
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(PackFolders.Of(id), "part.json")));
         var root = doc.RootElement;
         string Str(string key) => root.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
         var places = Str("replaces").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)

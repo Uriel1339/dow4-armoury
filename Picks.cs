@@ -37,10 +37,22 @@ internal sealed class Pick
   [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] // BattleRecipes.Sig: stored battle copies keep their signature
   public bool? Rest { get; set; }
 
+  /// <summary>Mixed helmets (Dec 30): every helmet of the squad's mix, this one included; null on any other pick (Mix).</summary>
+  [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+  public List<Pick>? Mix { get; set; }
+
   internal bool Custom => Mount == Mounts.Custom && !string.IsNullOrEmpty(Bone);
 
-  /// <summary>A copy of its own (arrays too), for another variant's list (Picks.Spread).</summary>
-  internal Pick Copy() => new()
+  /// <summary>A copy of its own (arrays and mix too), for another variant's list (Picks.Spread).</summary>
+  internal Pick Copy()
+  {
+    var c = Plain();
+    c.Mix = Mix?.Select(p => p.Plain()).ToList();
+    return c;
+  }
+
+  /// <summary>A copy without the mix: this one helmet.</summary>
+  internal Pick Plain() => new()
   {
     Pack = Pack, Mount = Mount, Offset = (float[])Offset.Clone(), Turn = (float[])Turn.Clone(), Scale = Scale, PaintAs = PaintAs,
     Bone = Bone, At = (float[]?)At?.Clone(), Rot = (float[]?)Rot?.Clone(), N = N, Mirror = Mirror, Under = Under, Rest = Rest,
@@ -55,7 +67,7 @@ internal sealed class Pick
 /// set it for each variant manually"): each variant of a unit keeps its own pieces under
 /// "&lt;scheme id&gt;|&lt;archetype&gt;|&lt;variant&gt;". A variant without its own uses the unit type's (picks saved before).
 /// </summary>
-internal static class Picks
+internal static partial class Picks
 {
   static string FilePath => Path.Combine(BepInEx.Paths.ConfigPath, "DoW4.Armoury", "picks.json");
   static Dictionary<string, List<Pick>>? _all;
@@ -201,11 +213,12 @@ internal static class Picks
         else
         {
           // A variant's own list, empty too while its unit type has pieces (none on this variant, the others keep theirs).
-          All[Key] = OnShow.Values.Concat(Pending).Concat(Kept).ToList();
+          All[Key] = Worn();
+          Mix.Sync(All[Key]);
         }
       }
       // Picks on named mounts are written as before 0.4.0 (no empty clicked-spot fields).
-      File.WriteAllText(FilePath, JsonSerializer.Serialize(All, new JsonSerializerOptions { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }));
+      File.WriteAllText(FilePath, JsonSerializer.Serialize(All.ToDictionary(kv => kv.Key, kv => Mix.Canon(kv.Value)), new JsonSerializerOptions { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }));
     }
     catch (Exception e)
     {
@@ -227,7 +240,10 @@ internal static class Picks
   /// <summary>A scheme's picks by unit type (the ones on show and waiting included, as last saved).</summary>
   internal static Dictionary<string, List<Pick>> Of(string scheme) =>
     All.Where(kv => kv.Key.StartsWith(scheme + "|", StringComparison.Ordinal) && (kv.Value.Count > 0 || UnitOf(kv.Key) != kv.Key))
-      .ToDictionary(kv => kv.Key[(scheme.Length + 1)..], kv => kv.Value);
+      .ToDictionary(kv => kv.Key[(scheme.Length + 1)..], kv => Mix.Canon(kv.Value));
+
+  /// <summary>A key's list as the model on show wears it now (BattleRecipes): one helmet of a mix.</summary>
+  internal static List<Pick>? WornAs(string key) => All.TryGetValue(key, out var list) ? Mix.Plain(list) : null;
 
   /// <summary>
   /// A scheme's picks replaced by ones from DoW4 Painter (a redeemed code, a scheme copy). When the scheme is on show its
@@ -327,11 +343,11 @@ internal static class Picks
       _watchTried = true;
       Watch();
     }
-    if (_listed == null || _listChanged || _watch == null)
+    if (_listed == null || _listChanged || !_watched)
     {
       _listChanged = false;
-      _listed = !Directory.Exists(Pack.Root) ? Array.Empty<string>() : Directory.GetDirectories(Pack.Root)
-        .Where(d => File.Exists(Path.Combine(d, "part.json")) && !Pack.Orphan(d))
+      _listed = PackFolders.All()
+        .Where(d => !Pack.Orphan(d))
         .Select(Path.GetFileName)
         .OfType<string>()
         .ToArray();
@@ -345,28 +361,34 @@ internal static class Picks
   static string[]? _listed;
   static volatile bool _listChanged = true;
   static bool _watchTried;
-  static FileSystemWatcher? _watch;
+  static bool _watched;
+  /// <summary>Kept, or the garbage collector ends them.</summary>
+  static readonly List<FileSystemWatcher> Watchers = new();
 
   static void Watch()
   {
-    if (!Directory.Exists(Pack.Root))
-    {
-      return;
-    }
     try
     {
-      var w = new FileSystemWatcher(Pack.Root)
+      foreach (var root in PackFolders.Roots)
       {
-        IncludeSubdirectories = true,
-        NotifyFilter = NotifyFilters.DirectoryName | NotifyFilters.FileName,
-      };
-      // the watcher's thread only marks the list stale; the main thread reads the folder
-      w.Created += (_, _) => _listChanged = true;
-      w.Deleted += (_, _) => _listChanged = true;
-      w.Renamed += (_, _) => _listChanged = true;
-      w.Error += (_, _) => _listChanged = true;
-      w.EnableRaisingEvents = true;
-      _watch = w;
+        if (!Directory.Exists(root))
+        {
+          return;
+        }
+        var w = new FileSystemWatcher(root)
+        {
+          IncludeSubdirectories = true,
+          NotifyFilter = NotifyFilters.DirectoryName | NotifyFilters.FileName,
+        };
+        // the watcher's thread only marks the list stale; the main thread reads the folder
+        w.Created += (_, _) => _listChanged = true;
+        w.Deleted += (_, _) => _listChanged = true;
+        w.Renamed += (_, _) => _listChanged = true;
+        w.Error += (_, _) => _listChanged = true;
+        w.EnableRaisingEvents = true;
+        Watchers.Add(w);
+      }
+      _watched = true;
     }
     catch (Exception e)
     {
@@ -381,7 +403,7 @@ internal static class Picks
   {
     if (!FitCache.TryGetValue(id, out var f))
     {
-      using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Pack.Root, id, "part.json")));
+      using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(PackFolders.Of(id), "part.json")));
       var root = doc.RootElement;
       var mount = root.TryGetProperty("mount", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString() ?? "" : "";
       var mounts = root.TryGetProperty("mounts", out var ms) && ms.ValueKind == JsonValueKind.Array
@@ -447,8 +469,7 @@ internal static class Picks
     {
       return "no model on show";
     }
-    var all = !Directory.Exists(Pack.Root) ? Array.Empty<string>() : Directory.GetDirectories(Pack.Root)
-      .Where(d => File.Exists(Path.Combine(d, "part.json"))).Select(Path.GetFileName).OfType<string>().OrderBy(x => x).ToArray();
+    var all = PackFolders.All().Select(Path.GetFileName).OfType<string>().OrderBy(x => x).ToArray();
     var allowed = all.Where(id => Allowed(id, archetype)).ToArray();
     var off = allowed.Where(id => !Fits(id)).Select(id =>
     {
@@ -538,7 +559,7 @@ internal static class Picks
   {
     if (!RuleCache.TryGetValue(id, out var r))
     {
-      using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Pack.Root, id, "part.json")));
+      using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(PackFolders.Of(id), "part.json")));
       var root = doc.RootElement;
       string[] List(string key) => root.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array
         ? v.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString() ?? "").Where(x => x != "").ToArray()
@@ -566,7 +587,7 @@ internal static class Picks
     }
     if (!MetaCache.TryGetValue(id, out var m))
     {
-      using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(Pack.Root, id, "part.json")));
+      using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(PackFolders.Of(id), "part.json")));
       var r = doc.RootElement;
       var name = r.TryGetProperty("name", out var n) ? n.GetString() ?? id : id;
       var group = r.TryGetProperty("group", out var g) ? g.GetString() ?? "" : "";
@@ -593,7 +614,7 @@ internal static class Picks
     }
     if (!Loading.TryGetValue(id, out var task))
     {
-      var folder = Path.Combine(Pack.Root, id);
+      var folder = PackFolders.Of(id);
       Loading[id] = Task.Run(() => Pack.Load(folder, offMain: true));
       return false;
     }
@@ -631,7 +652,7 @@ internal static class Picks
     }
     if (!Packs.TryGetValue(id, out var p))
     {
-      p = Pack.Load(Path.Combine(Pack.Root, id));
+      p = Pack.Load(PackFolders.Of(id));
       Packs[id] = p;
     }
     return p;
@@ -675,6 +696,35 @@ internal static class Picks
   {
     Reach = scope;
     _oneByOne = scope == Scope.Model;
+    ShowOneOf(scope);
+  }
+
+  /// <summary>Sergeants or Troopers with one of the others on show: a click would change that one too. So the Painter shows one of the
+  /// chosen kind, with the same weapon when there is one.</summary>
+  static void ShowOneOf(Scope scope)
+  {
+    if (scope is not (Scope.Sergeants or Scope.Troopers) || PainterHooks.Painter is not { } painter || painter.SelectedSubModel is not { Length: > 0 } now)
+    {
+      return;
+    }
+    var sergeant = scope == Scope.Sergeants;
+    if (IsSergeant(now) == sergeant)
+    {
+      return;
+    }
+    static string Gun(string v) => v.Replace("sgt_", "_", StringComparison.OrdinalIgnoreCase).Split("_None", 2)[0];
+    var those = Variants().Where(v => IsSergeant(v) == sergeant).ToList();
+    if ((those.Find(v => Gun(v) == Gun(now)) ?? those.FirstOrDefault()) is { } other)
+    {
+      painter.SelectedSubModel = other;
+      // The game's own counter under the model ("7/9") and its arrows go by a number of their own.
+      var at = painter.AvailableSubModels?.IndexOf(other) ?? -1;
+      if (at >= 0)
+      {
+        painter._subModelIndex = at;
+        painter.RefreshSubModelText();
+      }
+    }
   }
 
   /// <summary>The scope a unit starts with: Whole unit; This model when the player works model by model or the unit's
@@ -686,7 +736,7 @@ internal static class Picks
       return Scope.Model;
     }
     var unit = UnitOf(Key);
-    string Worn(string key) => string.Join(",", (Shown(key) ?? new List<Pick>()).Select(p => p.Pack).Where(p => !Panel.Hidden.Contains(p)).OrderBy(p => p, StringComparer.Ordinal));
+    string Worn(string key) => string.Join(",", Mix.Packs(Shown(key) ?? new List<Pick>()).Where(p => !Panel.Hidden.Contains(p)).OrderBy(p => p, StringComparer.Ordinal));
     var keys = Variants().Select(v => unit + "|" + v).Concat(All.Keys.Where(k => k.StartsWith(unit + "|", StringComparison.Ordinal))).Distinct();
     return keys.Select(Worn).Distinct().Count() > 1 ? Scope.Model : Scope.Unit;
   }
@@ -778,10 +828,22 @@ internal static class Picks
     {
       return;
     }
-    var heads = OnShow.Values.Concat(Pending).Where(p => p.Under == pick.Pack).ToList();
+    var worn = Worn();
+    Mix.Sync(worn);
+    if (Mix.Of(worn) is { } carrier && pick.Under == carrier.Pack)
+    {
+      // the head under the helmet on show is part of the mix
+      pick = carrier;
+    }
+    var heads = worn.Where(p => p.Under == pick.Pack).ToList();
     foreach (var key in keys)
     {
       var list = OwnList(key);
+      if ((pick.Mix != null || Covers(pick.Pack)) && Mix.Of(list) is { } old)
+      {
+        // another helmet of a mix may be on that model's list now: the whole mix gives way
+        list.RemoveAll(p => p == old || p.Under == old.Pack);
+      }
       var at = list.FindIndex(p => p.Pack == pick.Pack);
       if (at >= 0)
       {
@@ -933,6 +995,11 @@ internal static class Picks
     Kept.Clear();
     if (All.TryGetValue(key, out var list) || All.TryGetValue(UnitOf(key), out list))
     {
+      if (Mix.Of(list) is { } mixed)
+      {
+        list = Mix.As(list, Mix.Start(key, mixed, archetype, Array.IndexOf(Variants(), variant)));
+        All[All.ContainsKey(key) ? key : UnitOf(key)] = list;
+      }
       foreach (var pick in list.ToList())
       {
         if (Panel.Hidden.Contains(pick.Pack))
@@ -1111,6 +1178,11 @@ internal static class Picks
   /// (spread false: a piece another one took the place of, which Spread handles there).</summary>
   internal static void TakeOff(string packId, bool spread = true)
   {
+    if (spread && MixCarrier()?.Pack == packId)
+    {
+      RemoveHelmet(packId);
+      return;
+    }
     if (Find(packId) is { } m)
     {
       Mounts.Remove(m);
@@ -1154,6 +1226,7 @@ internal static class Picks
     }
     OnShow.Clear();
     Pending.Clear();
+    _mixFor = "";
     foreach (var key in Reached())
     {
       if (Shown(key) is not { } shown || shown.All(p => Panel.Hidden.Contains(p.Pack)))
@@ -1181,8 +1254,27 @@ internal static class Picks
   /// <summary>What the last PutOn took off and why (the panel's note), "" none.</summary>
   internal static string LastSwap = "";
 
+  /// <summary>A click on a piece: on at its default mount; a helmet joins the squad's mix while that is on.</summary>
+  internal static void PutOn(string packId)
+  {
+    if (!MixOn || !Covers(packId) || MixCarrier() is { } open && Slots.NeedsHead(open.Pack) != null && Slots.IsHead(packId))
+    {
+      PutOnly(packId);
+    }
+    else if (MixCarrier() is { } carrier)
+    {
+      AddHelmet(packId, carrier);
+    }
+    else
+    {
+      // the mix's first helmet
+      PutOnly(packId);
+      StartMix();
+    }
+  }
+
   /// <summary>Puts a piece on at its default mount.</summary>
-  internal static Mounted PutOn(string packId)
+  static Mounted PutOnly(string packId)
   {
     // Dec 22: on the first of its mounts that fits the unit when its default doesn't (FitMount).
     var mount = FitMount(packId) is { Length: > 0 } fit && Mounts.Known(fit) ? fit : Get(packId).Mount;
@@ -1272,16 +1364,15 @@ internal static class Picks
       {
         return;
       }
-      var head = Slots.NeedsHead(helmet)!;
-      if (!Listed().Contains(head) || !Allowed(head, archetype) || !Fits(head))
+      if (HeadUnder(helmet) is not { } pick)
       {
         if (Told.Add("no head|" + helmet + "|" + archetype))
         {
-          Plugin.Logger.LogInfo($"Armoury: {helmet} wants the head {head} under it, which isn't installed or doesn't go on {archetype}");
+          Plugin.Logger.LogInfo($"Armoury: {helmet} wants the head {Slots.NeedsHead(helmet)} under it, which isn't installed or doesn't go on {archetype}");
         }
         continue;
       }
-      var pick = new Pick { Pack = head, Mount = "", Scale = Slots.Of(helmet).HeadSize * SizeOn(head, archetype), Under = helmet };
+      var head = pick.Pack;
       try
       {
         if (!Ready(head))
@@ -1303,6 +1394,14 @@ internal static class Picks
     }
   }
 
+  /// <summary>The head an open helmet gets on the unit on show; null: it needs none, or has none to go with.</summary>
+  static Pick? HeadUnder(string helmet, string? on = null)
+  {
+    var archetype = on ?? Archetype();
+    return Slots.NeedsHead(helmet) is { } head && Listed().Contains(head) && Allowed(head, archetype) && Fits(head)
+      ? new Pick { Pack = head, Mount = "", Scale = Slots.Of(helmet).HeadSize * SizeOn(head, archetype), Under = helmet } : null;
+  }
+
   static readonly Dictionary<string, (bool Covers, Dictionary<string, float> SizeOn, Dictionary<string, (float Size, Vector3 Move, Vector3 Turn, Vector3 NeckTurn)> FitOn)> HeadCache = new();
 
   static (bool Covers, Dictionary<string, float> SizeOn, Dictionary<string, (float Size, Vector3 Move, Vector3 Turn, Vector3 NeckTurn)> FitOn) HeadRules(string id)
@@ -1319,7 +1418,7 @@ internal static class Picks
       var fit = new Dictionary<string, (float, Vector3, Vector3, Vector3)>();
       try
       {
-        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(Pack.Root, id, "part.json")));
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(PackFolders.Of(id), "part.json")));
         var root = doc.RootElement;
         var words = (root.TryGetProperty("replaces", out var rp) && rp.ValueKind == JsonValueKind.String ? rp.GetString() ?? "" : "")
           .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
