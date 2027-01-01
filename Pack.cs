@@ -121,6 +121,10 @@ internal sealed class Pack
   /// "follows"; Dec 31, CommissarMoth: the "I" on the Deathwatch pads apart from the trim, without changing pads painted
   /// before that). PartNumbers.Follow.</summary>
   public Dictionary<string, string> Follows = new();
+
+  /// <summary>part.json "paint_like": zone -> the unit's body part whose paint of that type it takes until the scheme
+  /// paints the zone itself (Jan 1: a crest or halo in the gold of the shoulder trim, not the helmet's or backpack's steel).</summary>
+  public Dictionary<string, string> PaintLike = new();
   /// <summary>What a zone is called in the panel and the Painter instead of its material (part.json "zone_names").</summary>
   public Dictionary<string, string> ZoneNames = new();
   /// <summary>The size (metres, the unit's left-right, up, front-back) of the part it was made to replace (part.json
@@ -264,6 +268,7 @@ internal sealed class Pack
         ? oc.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString() ?? "").ToArray()
         : Array.Empty<string>();
       p.Follows = Names(r, "follows");
+      p.PaintLike = Names(r, "paint_like");
       p.ZoneNames = Names(r, "zone_names");
       if (r.TryGetProperty("fits_m", out var fm) && fm.ValueKind == JsonValueKind.Array && fm.GetArrayLength() == 3)
       {

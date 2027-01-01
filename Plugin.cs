@@ -39,7 +39,7 @@ namespace DoW4.Armoury;
 public class Plugin : BasePlugin
 {
   public const string Guid = "com.dow4painter.armoury";
-  public const string Version = "0.6.0";
+  public const string Version = "0.6.1";
 
   internal static ManualLogSource Logger = null!;
   internal static Settings Cfg = null!;
@@ -55,7 +55,7 @@ public class Plugin : BasePlugin
     Cfg = new Settings(Config);
     ClassInjector.RegisterTypeInIl2Cpp<Driver>();
     var harmony = new Harmony(Guid);
-    foreach (var hooks in new[] { typeof(SceneHooks), typeof(PainterHooks), typeof(PlaceInput), typeof(SelWatch), typeof(BattleUnits), typeof(PieceUndo) })
+    foreach (var hooks in new[] { typeof(SceneHooks), typeof(PainterHooks), typeof(PlaceInput), typeof(SelWatch), typeof(BattleUnits), typeof(PieceUndo), typeof(PackCopies) })
     {
       try
       {

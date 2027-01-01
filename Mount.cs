@@ -1511,6 +1511,7 @@ internal static class Mounts
     var remap = paintAs != "" ? Paints.Split(paintAs, paintAs.Contains('=') ? Colourable(pack) : Unpainted(pack)) : new Dictionary<string, string>();
     // Cloth the player left on "auto" takes a layer of the scheme (Andreas, Dec 16): PartNumbers.LinkCloth.
     PartNumbers.LinkCloth(m, remap);
+    PartNumbers.LikePart(m, remap);
     // Dec 23: a material type the unit's army doesn't have (a droid head's painted metal on a Necron) takes the nearest
     // one it has (StandIn) instead of the library's first. Only on armies without "misc" (Skitarii, Necrons): where the
     // library has it, unknown names keep going to misc as before, so no piece made so far changes colour.

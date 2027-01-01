@@ -378,6 +378,20 @@ internal static class PartNumbers
     }
   }
 
+  /// <summary>Zones that take their paint from a named body part of the unit (part.json "paint_like").</summary>
+  internal static void LikePart(Mounted m, Dictionary<string, string> remap)
+  {
+    foreach (var (zone, part) in m.Pack.PaintLike)
+    {
+      var k = Array.IndexOf(m.TypeNames, zone);
+      var p = Enumerable.Range(0, 32).FirstOrDefault(x => BodyName(x) == part, -1);
+      if (k >= 0 && k < 32 && p >= 0 && !remap.ContainsKey(zone) && m.Force?.ContainsKey(k) != true)
+      {
+        (m.Force ??= new Dictionary<int, int>())[k] = p;
+      }
+    }
+  }
+
   static void Link(Mounted m, Dictionary<string, string> remap, string cloth, (int P, int M) pair, string how)
   {
     remap[cloth] = m.TypeNames[pair.M];
